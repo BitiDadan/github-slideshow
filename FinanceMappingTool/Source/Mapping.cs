@@ -225,19 +225,22 @@ namespace FinanceMappingTool
         public static string Sql(IList<MappingRow> rows, string database, CompanyExportOptions company = null, IReadOnlyDictionary<string, string> customerRules = null)
         {
             rows = rows.Select(r => r.Copy()).ToList();
+            if (company != null) company.Validate();
+            CompanySubjectRules.EnsurePrimary(rows, company);
             ApplyCustomerTypeExceptions(rows, customerRules);
             Validate(rows);
             if (company != null)
             {
-                company.Validate();
                 rows = ForLedgers(rows, company.OverseasType, customerRules);
             }
+            CompanySubjectRules.ApplyLedgers(rows, company);
+            Validate(rows);
             if (string.IsNullOrWhiteSpace(database) || database.Length > 128 || database.Any(char.IsControl))
                 throw new InvalidDataException("请填写有效的目标数据库名称（最多128字符）。");
             var s = new StringBuilder();
             const string columns = "[FeeNo],[FeeName],[FeeNoOverseas],[FeeNameOverseas],[OverseasType],[Memo],[CustomerType],[CreditDebitType]";
             const string definition = "[FeeNo] varchar(20),[FeeName] nvarchar(400),[FeeNoOverseas] varchar(20),[FeeNameOverseas] nvarchar(400),[OverseasType] varchar(50),[Memo] nvarchar(400),[CustomerType] tinyint,[CreditDebitType] tinyint";
-            s.AppendLine("-- 财务科目映射导入 v1.6.0；仅 INSERT，不包含后期 UPDATE。");
+            s.AppendLine("-- 财务科目映射导入 v1.6.1；仅 INSERT，不包含后期 UPDATE。");
             s.AppendLine("-- 批量读取目标映射一次；相同内容跳过，冲突或重复则回滚。默认锁等待10秒；已有有限会话超时则沿用。");
             s.AppendLine("-- 手动取消后，请在原窗口检查 SELECT @@SPID, @@TRANCOUNT, XACT_STATE(); 注意客户端取消不一定进入 CATCH。");
             s.AppendLine("USE [" + database.Replace("]", "]]") + "];\r\nGO\r\nSET NOCOUNT ON;");
@@ -257,6 +260,8 @@ namespace FinanceMappingTool
             s.AppendLine("    -- 科目");
             s.AppendLine("    -- 第一部分：本次待导入数据（仅暂存，不写入业务表）。");
             s.AppendLine("    -- CreditDebitType：指定12个国内科目编码使用固定收付属性，其他科目保留预览值。");
+            if (company != null && company.CompanyCode == CompanySubjectRules.CompanyCode)
+                s.AppendLine("    -- 公司090102固定科目22211201：主账簿21060101/GST-input，副账簿2221010101/成本进项；CustomerType=2，CreditDebitType=NULL。Excel缺少时补充，ExcelRow=0表示补充行。");
             s.AppendLine("    DECLARE @Import TABLE ([ExcelRow] int," + definition + ", PRIMARY KEY ([OverseasType],[FeeNo]));");
             // SQL Server limits a direct INSERT VALUES constructor to 1000 rows.
             for (int offset = 0; offset < rows.Count; offset += 1000)

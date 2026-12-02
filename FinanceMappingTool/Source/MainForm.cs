@@ -41,7 +41,7 @@ namespace FinanceMappingTool
 
         public MainForm()
         {
-            Text = "财务科目对照导入工具 v1.6.0";
+            Text = "财务科目对照导入工具 v1.6.1";
             Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             Font = new Font("Microsoft YaHei UI", 9F);
             StartPosition = FormStartPosition.CenterScreen;
@@ -265,7 +265,8 @@ namespace FinanceMappingTool
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK) return;
                 File.WriteAllText(dialog.FileName, sql, new UTF8Encoding(true));
-                status.Text = "已导出主、副账簿共 " + (rows.Count * 2) + " 条科目映射：" + dialog.FileName;
+                int sqlRowCount = (rows.Count + CompanySubjectRules.AdditionalPrimaryRows(rows, company)) * 2;
+                status.Text = "已导出主、副账簿共 " + sqlRowCount + " 条科目映射：" + dialog.FileName;
                 MessageBox.Show(this, "SQL 已保存。主账簿映射类型为“" + company.OverseasType + "”，副账簿为“" + company.SecondaryOverseasType + "”。两套凭证类型和科目数据已生成。" + (company.HasCompany ? "已包含两条凭证公司关系。" : "公司编码为空，已跳过凭证公司关系。") + "\r\n请在SSMS中确认目标数据库后执行。本次未执行数据库写入。", "导出完成");
             }
         }
