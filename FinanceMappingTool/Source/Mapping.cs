@@ -237,10 +237,11 @@ namespace FinanceMappingTool
             Validate(rows);
             if (string.IsNullOrWhiteSpace(database) || database.Length > 128 || database.Any(char.IsControl))
                 throw new InvalidDataException("请填写有效的目标数据库名称（最多128字符）。");
+            bool updateSendVoucherType = company != null && company.CompanyCode == "60080305";
             var s = new StringBuilder();
             const string columns = "[FeeNo],[FeeName],[FeeNoOverseas],[FeeNameOverseas],[OverseasType],[Memo],[CustomerType],[CreditDebitType]";
             const string definition = "[FeeNo] varchar(20),[FeeName] nvarchar(400),[FeeNoOverseas] varchar(20),[FeeNameOverseas] nvarchar(400),[OverseasType] varchar(50),[Memo] nvarchar(400),[CustomerType] tinyint,[CreditDebitType] tinyint";
-            s.AppendLine("-- 财务科目映射导入 v1.6.1；仅 INSERT，不包含后期 UPDATE。");
+            s.AppendLine("-- 财务科目映射导入 v1.6.2；" + (updateSendVoucherType ? "包含公司60080305主账簿@01的发送凭证类型后置UPDATE。" : "仅 INSERT，不包含后期 UPDATE。"));
             s.AppendLine("-- 批量读取目标映射一次；相同内容跳过，冲突或重复则回滚。默认锁等待10秒；已有有限会话超时则沿用。");
             s.AppendLine("-- 手动取消后，请在原窗口检查 SELECT @@SPID, @@TRANCOUNT, XACT_STATE(); 注意客户端取消不一定进入 CATCH。");
             s.AppendLine("USE [" + database.Replace("]", "]]") + "];\r\nGO\r\nSET NOCOUNT ON;");
@@ -302,11 +303,21 @@ namespace FinanceMappingTool
             s.AppendLine("    INSERT INTO [dbo].[VoucherFeeRelation] (" + columns + ")");
             s.AppendLine("    SELECT " + string.Join(",", columns.Split(',').Select(c => "i." + c)) + " FROM @Import AS i");
             s.AppendLine("    WHERE NOT EXISTS (SELECT 1 FROM @Existing AS e WHERE e.[OverseasType]=i.[OverseasType] AND e.[FeeNo]=i.[FeeNo]) OPTION (RECOMPILE);");
-            s.AppendLine("    SET @inserted = @@ROWCOUNT;\r\n    COMMIT TRANSACTION;");
+            s.AppendLine("    SET @inserted = @@ROWCOUNT;");
+            if (updateSendVoucherType)
+            {
+                s.AppendLine("    -- 插入完成后的公司发送凭证类型特例：独立UPDATE，仅处理AccountType包含@01的有效公司关系。");
+                s.AppendLine("    DECLARE @sendVoucherTypeUpdated int = 0;");
+                s.AppendLine("    UPDATE [dbo].[VoucherCompanyRelation] SET [SendVoucherType]=1");
+                s.AppendLine("    WHERE [CompanyCode]='60080305' AND [AccountType] LIKE '%@01%' AND [IsDeleted]=0 AND ([SendVoucherType] IS NULL OR [SendVoucherType]<>1);");
+                s.AppendLine("    SET @sendVoucherTypeUpdated = @@ROWCOUNT;");
+            }
+            s.AppendLine("    COMMIT TRANSACTION;");
             s.AppendLine("    IF @previousLockTimeout=-1 SET LOCK_TIMEOUT -1;\r\n    IF @previousXactAbort=0 SET XACT_ABORT OFF;");
             s.AppendLine("    SELECT @inserted AS [本次新增条数],@expected-@inserted AS [已存在跳过条数],@expected AS [本次数据条数],@voucherTypesInserted AS [凭证类型新增条数],@voucherTypesSkipped AS [凭证类型跳过条数]" +
                 (company != null ? ",@cashFlowInserted AS [现金流新增条数],@cashFlowSkipped AS [现金流跳过条数],@abstractInserted AS [凭证摘要新增条数],@abstractSkipped AS [凭证摘要跳过条数]" : "") +
-                (company != null && company.HasCompany ? ",@companyInserted AS [公司关系新增条数]" : "") + ";");
+                (company != null && company.HasCompany ? ",@companyInserted AS [公司关系新增条数]" : "") +
+                (updateSendVoucherType ? ",@sendVoucherTypeUpdated AS [发送凭证类型更新条数]" : "") + ";");
             s.AppendLine("END TRY\r\nBEGIN CATCH\r\n    IF XACT_STATE() <> 0 ROLLBACK TRANSACTION;");
             s.AppendLine("    IF @previousLockTimeout=-1 SET LOCK_TIMEOUT -1;\r\n    IF @previousXactAbort=0 SET XACT_ABORT OFF;");
             s.AppendLine("    IF ERROR_NUMBER()=1222\r\n        RAISERROR(N'等待数据库锁超时，已回滚。请记录上方SPID，在另一窗口查询阻塞会话；不要反复重试或使用NOLOCK绕过检查。', 10, 1) WITH NOWAIT;");
@@ -338,8 +349,8 @@ namespace FinanceMappingTool
                 string account = Q(rawAccount, false), insertionType = Q(company.GetCompanyOverseasType(rawAccount), false);
                 string insertionCurrency = Q(company.GetCompanyCurrency(rawAccount), false);
                 s.AppendLine("    IF NOT EXISTS (SELECT 1 FROM @CompanyExisting WHERE [AccountType]=" + account + ")\r\n    BEGIN");
-                s.AppendLine("        INSERT INTO [dbo].[VoucherCompanyRelation] ([CompanyCode],[AccountType],[OverseasType],[LanguageType],[Memo],[IsRoundOff])");
-                s.AppendLine("        VALUES (" + string.Join(",", new[] { code, account, insertionType, insertionCurrency, memo, "0" }) + ");");
+                s.AppendLine("        INSERT INTO [dbo].[VoucherCompanyRelation] ([CompanyCode],[AccountType],[OverseasType],[LanguageType],[Memo],[IsRoundOff],[SendVoucherType])");
+                s.AppendLine("        VALUES (" + string.Join(",", new[] { code, account, insertionType, insertionCurrency, memo, "0", "0" }) + ");");
                 s.AppendLine("        SET @companyInserted += 1;\r\n    END;");
             }
         }

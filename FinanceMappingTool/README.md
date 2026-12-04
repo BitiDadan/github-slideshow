@@ -1,4 +1,4 @@
-# 财务科目对照导入工具 v1.6.1
+# 财务科目对照导入工具 v1.6.2
 
 C# / WinForms / .NET Framework 4.8。读取 Excel 科目对照表，预览后生成 SQL Server 2014 兼容的导入脚本，或导出一个含两个工作表的 Excel 文件。不需要安装 Office、Python 或数据库客户端组件，程序不连接数据库。
 
@@ -6,7 +6,7 @@ C# / WinForms / .NET Framework 4.8。读取 Excel 科目对照表，预览后生
 
 ## 下载、运行和编译
 
-- 下载：打开 `Downloads/FinanceMappingTool-v1.6.1.zip`，点击 GitHub 的 **Download raw file**，完整解压后运行 `Program/FinanceMappingTool.exe`。
+- 下载：打开 `Downloads/FinanceMappingTool-v1.6.2.zip`，点击 GitHub 的 **Download raw file**，完整解压后运行 `Program/FinanceMappingTool.exe`。
 - 运行环境：Windows、.NET Framework 4.8。
 - VS 2022：安装“.NET 桌面开发”工作负载及 .NET Framework 4.8 开发包，打开 `Source/FinanceMappingTool.sln`，还原 NuGet 后生成。
 - 本机测试可使用 `Source/bin/Debug/net48`；正式部署建议使用 `Source/bin/Release/net48`。
@@ -51,7 +51,7 @@ C# / WinForms / .NET Framework 4.8。读取 Excel 科目对照表，预览后生
 | 编号 | 规则 | 适用范围 | 设置方式 |
 | --- | --- | --- | --- |
 | R01 | 公司信息解析、映射类型、账套前导零 | 所有公司 | UI 输入和勾选框 |
-| R02 | 凭证公司、公司本币 | 公司编码非空时 | UI 值及固定字段 |
+| R02 | 凭证公司、公司本币及发送类型特例 | 公司编码非空；后置特例仅60080305 | UI 值及固定字段 |
 | R03 | 主、副账簿普通科目关系 | 所有公司；R06优先 | Excel 和当前预览 |
 | R04 | CustomerType基础判断、通用特例 | 所有公司、所有报表；R06的SQL例外优先 | 【设置特例】可维护 |
 | R05 | 12个科目的CreditDebitType | 主、副账簿SQL | 固定编码表 |
@@ -97,6 +97,9 @@ C# / WinForms / .NET Framework 4.8。读取 Excel 科目对照表，预览后生
 | `LanguageType` | 主账簿使用UI币制，副账簿固定 `CNY` |
 | `Memo` | `[公司编码]公司名称`，按Unicode字符串输出 |
 | `IsRoundOff` | 固定 `0` |
+| `SendVoucherType` | 主、副账簿INSERT均显式写入 `0`；列定义为 `tinyint NULL DEFAULT(0)`。公司60080305在全部INSERT完成后仅将AccountType包含@01的有效记录UPDATE为1；@02新插入仍为0 |
+
+目标库必须先存在新增列。若还未添加，在目标数据库手工执行 [新增SendVoucherType字段脚本](Source/Migrations/AddVoucherCompanySendVoucherType.sql)。该脚本只在列不存在时增加 `tinyint NULL DEFAULT(0)`，不回填已有行；列已存在时不改动其定义。程序不自动执行此DDL。新公司关系显式写0，不新增针对该字段的冲突判断；原公司关系校验保持不变。除下述公司60080305后置特例外，已有SendVoucherType不自动改写。
 
 在凭证公司之后、凭证类型之前，增加 `-- 公司本币` 区块：
 
@@ -110,6 +113,14 @@ C# / WinForms / .NET Framework 4.8。读取 Excel 科目对照表，预览后生
 只按 `CompanyCode` 判断公司本币是否存在：存在就跳过，不检查或覆盖原币制。不另插一条副账簿 `CNY` 本币记录。
 
 公司编码为空时，跳过凭证公司和公司本币，仍可生成两套凭证类型、辅助核算/现金流及科目SQL。
+
+#### 公司60080305：插入完成后设置发送凭证类型
+
+仅当UI公司编码完整等于 `60080305` 时，在全部INSERT处理完成后、COMMIT前生成独立UPDATE，仅将该公司 `AccountType LIKE '%@01%'` 且 `IsDeleted=0` 的VoucherCompanyRelation记录的SendVoucherType设为1，包含本次主账簿和已有匹配的有效记录。副账簿@02不参与后置UPDATE，新插入仍为0，已有@02值保持原样。INSERT本身仍写0；即使公司关系INSERT因已存在而跳过，后置UPDATE也会执行。
+
+在匹配公司、@01及有效状态的范围内，只更新NULL或不等于1的记录；已是1的不重复更新，软删除记录不处理。`060080305`等其他文本公司编码不触发；公司条件按原CompanyCode匹配，不用去零后的账套编码替代公司编码。该特例不绑定币制或映射类型。
+
+UPDATE与导入在同一事务中提交，失败按原逻辑回滚。结果集单独反馈“发送凭证类型更新条数”，不会覆盖原科目新增/跳过统计。这里的“独立”指单独的UPDATE区块，不是另开数据库连接或另建事务。
 
 ### R03 普通科目关系与账簿差异
 
@@ -258,7 +269,7 @@ C# / WinForms / .NET Framework 4.8。读取 Excel 科目对照表，预览后生
 
 SQL固定按以下顺序输出，所有区块在同一事务内提交或回滚：
 
-**凭证公司 → 公司本币 → 凭证类型 → 辅助核算/现金流 → 凭证摘要 → 科目。**
+**凭证公司 → 公司本币 → 凭证类型 → 辅助核算/现金流 → 凭证摘要 → 科目 → 公司发送凭证类型特例（仅60080305）→ 提交。**
 
 各表的存在性条件不同，不能混用：
 
@@ -284,6 +295,7 @@ SQL固定按以下顺序输出，所有区块在同一事务内提交或回滚�
 | 现金流新增条数、现金流跳过条数 | 两套辅助核算/现金流统计 |
 | 凭证摘要新增条数、凭证摘要跳过条数 | 主账簿3条摘要统计 |
 | 公司关系新增条数 | 公司编码非空时反馈，最多新增两条 |
+| 发送凭证类型更新条数 | 仅公司60080305反馈，统计有效且AccountType包含@01的公司关系实际从NULL/非1改为1的行数 |
 
 整组跳过数表示本次未执行的计划插入条数，不是数据库中已有的记录数。例如表中只有一条主账簿凭证类型，也会计为跳过9条。公司本币没有单独的新增/跳过统计列。
 
@@ -321,6 +333,7 @@ SQL固定按以下顺序输出，所有区块在同一事务内提交或回滚�
 - 海外科目关系：R06公司固定关系优先；其他科目按R03的主、副账簿规则及当前预览处理。
 - CustomerType：公司090102的22211201在SQL中固定为2；其他情况先执行已保存通用特例，没有特例时使用预览值。预览初值来自科目类型及启用的导入修订。
 - CreditDebitType：公司固定科目为NULL；R05的12个编码使用固定值；其余保留预览值。
+- SendVoucherType：所有公司INSERT初值为0；公司60080305在全部插入处理后通过独立UPDATE将有效且AccountType包含@01的记录设为1，@02不做后置更新。
 - 公司编码始终是文本；去前导零勾选框只处理AccountType，不影响通用科目编码匹配或公司090102的识别。
 - 【设置特例】只维护CustomerType，不能修改R05、R06、现金流JSON或凭证摘要模板。
 
@@ -336,8 +349,8 @@ Override只有在enabled完整等于true、原国内与原海外编码同时匹�
 
 ## 执行保护与限制
 
-- 程序只生成文件，不直接写数据库，不创建或修改表结构，不清空、删除或UPDATE现有数据。
-- 独立维护UPDATE不属于软件功能，不加入生成脚本；已取消跨OverseasType比较FeeNoOverseas的前置检查。
+- 程序只生成文件，不直接写数据库，不自动执行表结构变更，不清空或删除现有业务数据。生成脚本仅对公司60080305包含SendVoucherType后置UPDATE，其他既有数据仍按原规则处理。
+- 此前单独提供的科目CreditDebitType维护UPDATE不属于软件功能，不加入生成脚本；上述公司发送类型UPDATE是本次明确增加的特例。已取消跨OverseasType比较FeeNoOverseas的前置检查。
 - 除R06固定补充外，不自动增加Excel中不存在的科目；成功读取和校验报表后才可从界面导出。
 - 公司与科目关系的ID、CreateDate、IsDeleted使用相应表的默认约束；表结构必须与脚本字段及类型一致。
 - SQL以UTF-8 BOM保存，Unicode内容使用N字符串，单引号转义。固定编码如01按字符串输出，CreditDebitType空值使用SQL NULL。
@@ -356,7 +369,7 @@ Override只有在enabled完整等于true、原国内与原海外编码同时匹�
 
 ```text
 dotnet build Source/FinanceMappingTool.sln -c Release
-dotnet run --project Validation/SqlGenerationChecks.csproj -c Release -- Diagnostics/检查导入阻塞.sql
+dotnet run --project Validation/SqlGenerationChecks.csproj -c Release -- Diagnostics/检查导入阻塞.sql Source/Migrations/AddVoucherCompanySendVoucherType.sql
 ```
 
 图标源文件位于 `Source/Assets`；ICO包含16、20、24、32、40、48、64、128、256像素尺寸和透明背景。第三方依赖及许可证见 `Source/ThirdPartyNotices`，通过NuGet管理。交付包不包含用户原始报表、当前主数据或.NET Framework运行时。

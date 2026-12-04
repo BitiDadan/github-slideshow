@@ -73,7 +73,7 @@ class SqlGenerationChecks
         CreditDebitTypeChecks.Run();
         CustomerTypeChecks.Run();
         CompanySubjectChecks.Run();
-        if (args.Length > 0) Parse(File.ReadAllText(args[0]), "diagnostic script");
+        foreach (string script in args) Parse(File.ReadAllText(script), Path.GetFileName(script));
         Console.WriteLine("Generation and parser checks only; no SQL Server was executed.");
     }
 }
