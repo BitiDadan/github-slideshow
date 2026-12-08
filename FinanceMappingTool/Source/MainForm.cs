@@ -26,7 +26,8 @@ namespace FinanceMappingTool
         private readonly Button export = new Button { Text = "导出 SQL", AutoSize = true, Enabled = false };
         private readonly Button exportExcel = new Button { Text = "导出 Excel", AutoSize = true, Enabled = false };
         private readonly Button saveLog = new Button { Text = "保存检查日志", AutoSize = true, Enabled = false };
-        private readonly Button setExceptions = new Button { Text = "设置特例", AutoSize = true };
+        private readonly Button setExceptions = new Button { Text = "设置客商特例", AutoSize = true };
+        private readonly Button setSubjectExceptions = new Button { Text = "设置科目特例", AutoSize = true };
         private IReadOnlyDictionary<string, string> customerTypeRules = CustomerTypeRules.Defaults;
         private readonly Label status = new Label { AutoSize = true, Text = "请选择 .xlsx 文件。" };
         private readonly TextBox log = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, Dock = DockStyle.Fill, WordWrap = false };
@@ -39,9 +40,11 @@ namespace FinanceMappingTool
         private string previewBaseType;
         private string ruleFile => Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "mapping-rules.xml");
 
+        private string subjectRuleFile => Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "subject-rules.xml");
+
         public MainForm()
         {
-            Text = "财务科目对照导入工具 v1.6.2";
+            Text = "财务科目对照导入工具 v1.7.0";
             Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             Font = new Font("Microsoft YaHei UI", 9F);
             StartPosition = FormStartPosition.CenterScreen;
@@ -68,7 +71,7 @@ namespace FinanceMappingTool
             AddLabel(options, "映射类型"); options.Controls.Add(type);
             AddLabel(options, "最终映射类型"); options.Controls.Add(finalType);
             AddLabel(options, "目标数据库"); options.Controls.Add(database);
-            options.Controls.Add(export); options.Controls.Add(exportExcel); options.Controls.Add(setExceptions); options.Controls.Add(saveLog);
+            options.Controls.Add(export); options.Controls.Add(exportExcel); options.Controls.Add(setExceptions); options.Controls.Add(setSubjectExceptions); options.Controls.Add(saveLog);
             var previewPanel = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1 };
             previewPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             previewPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -108,6 +111,7 @@ namespace FinanceMappingTool
             export.Click += (s, e) => TryAction(ExportSql);
             exportExcel.Click += async (s, e) => await ExportExcelAsync();
             saveLog.Click += (s, e) => TryAction(SaveLog);
+            setSubjectExceptions.Click += (s, e) => TryAction(EditSubjectRules);
             setExceptions.Click += (s, e) => TryAction(EditCustomerTypeRules);
             if (File.Exists(ruleFile)) TryAction(() => customerTypeRules = CustomerTypeRules.Load(ruleFile));
             grid.DataError += (s, e) => { MessageBox.Show(this, "输入格式错误，请检查当前单元格。", "输入检查"); e.ThrowException = false; };
@@ -147,7 +151,7 @@ namespace FinanceMappingTool
                 string file = dialog.FileName, sheetName = sheet.Text.Trim(); int headerRow = (int)header.Value;
                 // Clear previous results so a failed import cannot export stale data.
                 source = null; preview = null; previewType = null; previewBaseType = null; grid.DataSource = null; export.Enabled = exportExcel.Enabled = false;
-                path.Text = file; load.Enabled = false; type.Enabled = false; saveLog.Enabled = false; setExceptions.Enabled = false;
+                path.Text = file; load.Enabled = false; type.Enabled = false; saveLog.Enabled = false; setExceptions.Enabled = setSubjectExceptions.Enabled = false;
                 status.Text = "正在读取和校验…"; log.Clear();
                 try
                 {
@@ -187,7 +191,7 @@ namespace FinanceMappingTool
                     status.Text = "读取失败。"; log.Text = ex.ToString(); saveLog.Enabled = true;
                     MessageBox.Show(this, ex.Message, "读取失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
-                finally { load.Enabled = true; type.Enabled = true; setExceptions.Enabled = true; }
+                finally { load.Enabled = true; type.Enabled = true; setExceptions.Enabled = setSubjectExceptions.Enabled = true; }
             }
         }
         private void UpdateFinalTypeDisplay()
@@ -245,6 +249,17 @@ namespace FinanceMappingTool
                 status.Text = "已保存并应用客户/供应商特例：" + customerTypeRules.Count + " 条。";
             }
         }
+        private void EditSubjectRules()
+        {
+            ParseCompanyInput();
+            using (var dialog = new SubjectRuleForm(subjectRuleFile, CompanySubjectRules.Load(subjectRuleFile), companyCode.Text.Trim()))
+            {
+                dialog.Icon = Icon;
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                int matching = dialog.Rules.Count(r => r.CompanyCode == companyCode.Text.Trim());
+                status.Text = "已保存科目特例 " + dialog.Rules.Count + " 条，当前公司匹配 " + matching + " 条；仅在导出SQL时应用。";
+            }
+        }
         private bool ParseCompanyInput()
         {
             string code, name;
@@ -259,15 +274,17 @@ namespace FinanceMappingTool
             CommitPreview();
             var rows = preview.ToList();
             var company = new CompanyExportOptions(type.Text, companyCode.Text, companyName.Text, currency.Text, removeAccountLeadingZeros.Checked);
-            string sql = MappingEngine.Sql(rows, database.Text.Trim(), company, customerTypeRules);
+            var subjectRules = CompanySubjectRules.Load(subjectRuleFile);
+            var plan = CompanySubjectRules.Prepare(rows, company, customerTypeRules, subjectRules);
+            string sql = MappingEngine.Sql(rows, database.Text.Trim(), company, customerTypeRules, subjectRules);
             using (var dialog = new SaveFileDialog { Filter = "SQL 脚本 (*.sql)|*.sql", DefaultExt = "sql", AddExtension = true,
                 FileName = "VoucherFeeRelation_" + string.Concat(previewType.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c)) + "_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".sql" })
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK) return;
                 File.WriteAllText(dialog.FileName, sql, new UTF8Encoding(true));
-                int sqlRowCount = (rows.Count + CompanySubjectRules.AdditionalPrimaryRows(rows, company)) * 2;
-                status.Text = "已导出主、副账簿共 " + sqlRowCount + " 条科目映射：" + dialog.FileName;
-                MessageBox.Show(this, "SQL 已保存。主账簿映射类型为“" + company.OverseasType + "”，副账簿为“" + company.SecondaryOverseasType + "”。两套凭证类型和科目数据已生成。" + (company.HasCompany ? "已包含两条凭证公司关系。" : "公司编码为空，已跳过凭证公司关系。") + "\r\n请在SSMS中确认目标数据库后执行。本次未执行数据库写入。", "导出完成");
+                int sqlRowCount = plan.TotalCount;
+                status.Text = "已导出主、副账簿共 " + sqlRowCount + " 条科目映射（普通 " + plan.ExcelRows.Count + "，特例 " + plan.SubjectRows.Count + "）：" + dialog.FileName;
+                MessageBox.Show(this, "SQL 已保存。主账簿映射类型为“" + company.OverseasType + "”，副账簿为“" + company.SecondaryOverseasType + "”。两套凭证类型和科目数据已生成，匹配的科目特例将在普通科目之后单独处理及统计。" + (company.HasCompany ? "已包含两条凭证公司关系。" : "公司编码为空，已跳过凭证公司关系。") + "\r\n请在SSMS中确认目标数据库后执行。本次未执行数据库写入。", "导出完成");
             }
         }
         private void CommitPreview()
@@ -293,7 +310,7 @@ namespace FinanceMappingTool
             sheet.ReadOnly = busy; header.Enabled = !busy; database.ReadOnly = busy;
             companyCode.ReadOnly = companyName.ReadOnly = currency.ReadOnly = busy;
             removeAccountLeadingZeros.Enabled = !busy;
-            setExceptions.Enabled = !busy;
+            setExceptions.Enabled = setSubjectExceptions.Enabled = !busy;
             export.Enabled = exportExcel.Enabled = !busy && preview != null && !string.IsNullOrWhiteSpace(type.Text) && !string.IsNullOrWhiteSpace(currency.Text);
             UseWaitCursor = busy;
         }

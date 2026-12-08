@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <MappingRules>
-  <!-- 客户/供应商特例可通过“设置特例”维护。其他修订可添加Override或Type02Override。 -->
+  <!-- 客户/供应商特例可通过“设置客商特例”维护。其他修订可添加Override或Type02Override。 -->
   <!-- Override 属性：enabled=true、sourceFeeNo、sourceOverseas，及可选的 feeNo、overseas、feeName、overseasName、customerType、creditDebitType。 -->
   <!-- Type02Override 属性：feeNo、overseas，可选 overseasName。 -->
   <CustomerTypeExceptions>

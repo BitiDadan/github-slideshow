@@ -25,7 +25,7 @@ namespace FinanceMappingTool
         public IReadOnlyDictionary<string, string> Rules { get; private set; }
         public CustomerTypeRuleForm(string ruleFile, IReadOnlyDictionary<string, string> initial)
         {
-            Text = "设置客户/供应商特例"; Font = new Font("Microsoft YaHei UI", 9F);
+            Text = "设置客商特例"; Font = new Font("Microsoft YaHei UI", 9F);
             AutoScaleMode = AutoScaleMode.Dpi; StartPosition = FormStartPosition.CenterParent;
             Size = new Size(730, 560); MinimumSize = new Size(650, 440);
             items = new BindingList<RuleRow>(initial.Select(p => new RuleRow { FeeNo = p.Key, CustomerType = p.Value }).ToList());

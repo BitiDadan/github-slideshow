@@ -52,6 +52,11 @@ namespace FinanceMappingTool
         { return IsSecondaryAccount(accountType) ? SecondaryOverseasType : OverseasType; }
         public string GetCompanyCurrency(string accountType)
         { return IsSecondaryAccount(accountType) ? SecondaryCurrency : Currency; }
+        public byte GetCompanySendVoucherType(string accountType)
+        {
+            bool secondary = IsSecondaryAccount(accountType);
+            return CompanyCode == "60080305" && !secondary ? (byte)1 : (byte)0;
+        }
         private bool IsSecondaryAccount(string accountType)
         {
             Check(CompanyCode, 17, true, true, "公司编码");

@@ -222,27 +222,15 @@ namespace FinanceMappingTool
         private static string Q(string s, bool unicode = true)
         { return (unicode ? "N" : "") + "'" + (s ?? "").Replace("'", "''") + "'"; }
 
-        public static string Sql(IList<MappingRow> rows, string database, CompanyExportOptions company = null, IReadOnlyDictionary<string, string> customerRules = null)
+        public static string Sql(IList<MappingRow> rows, string database, CompanyExportOptions company = null, IReadOnlyDictionary<string, string> customerRules = null, IEnumerable<SubjectRule> subjectRules = null)
         {
-            rows = rows.Select(r => r.Copy()).ToList();
-            if (company != null) company.Validate();
-            CompanySubjectRules.EnsurePrimary(rows, company);
-            ApplyCustomerTypeExceptions(rows, customerRules);
-            Validate(rows);
-            if (company != null)
-            {
-                rows = ForLedgers(rows, company.OverseasType, customerRules);
-            }
-            CompanySubjectRules.ApplyLedgers(rows, company);
-            Validate(rows);
+            var plan = CompanySubjectRules.Prepare(rows, company, customerRules, subjectRules);
+            rows = plan.ExcelRows;
             if (string.IsNullOrWhiteSpace(database) || database.Length > 128 || database.Any(char.IsControl))
                 throw new InvalidDataException("请填写有效的目标数据库名称（最多128字符）。");
-            bool updateSendVoucherType = company != null && company.CompanyCode == "60080305";
             var s = new StringBuilder();
-            const string columns = "[FeeNo],[FeeName],[FeeNoOverseas],[FeeNameOverseas],[OverseasType],[Memo],[CustomerType],[CreditDebitType]";
-            const string definition = "[FeeNo] varchar(20),[FeeName] nvarchar(400),[FeeNoOverseas] varchar(20),[FeeNameOverseas] nvarchar(400),[OverseasType] varchar(50),[Memo] nvarchar(400),[CustomerType] tinyint,[CreditDebitType] tinyint";
-            s.AppendLine("-- 财务科目映射导入 v1.6.2；" + (updateSendVoucherType ? "包含公司60080305主账簿@01的发送凭证类型后置UPDATE。" : "仅 INSERT，不包含后期 UPDATE。"));
-            s.AppendLine("-- 批量读取目标映射一次；相同内容跳过，冲突或重复则回滚。默认锁等待10秒；已有有限会话超时则沿用。");
+            s.AppendLine("-- 财务科目映射导入 v1.7.0；仅 INSERT。");
+            s.AppendLine("-- 普通科目与科目特例分批读取目标映射；相同内容跳过，冲突或重复则回滚。默认锁等待10秒；已有有限会话超时则沿用。");
             s.AppendLine("-- 手动取消后，请在原窗口检查 SELECT @@SPID, @@TRANCOUNT, XACT_STATE(); 注意客户端取消不一定进入 CATCH。");
             s.AppendLine("USE [" + database.Replace("]", "]]") + "];\r\nGO\r\nSET NOCOUNT ON;");
             s.AppendLine("IF @@TRANCOUNT <> 0\r\n    THROW 50003, N'当前窗口存在未结束事务。请先确认并提交或回滚原事务，再执行导入。', 1;");
@@ -256,73 +244,78 @@ namespace FinanceMappingTool
             else s.AppendLine("    -- 凭证公司\r\n    -- 公司编码为空，跳过公司关系。");
             if (company != null && company.HasCompany) AppendCompanyBaseCurrency(s, company);
             else s.AppendLine("    -- 公司本币\r\n    -- 公司编码为空，跳过公司本币。");
-            AppendVoucherTypeRelations(s, rows.Select(r => r.OverseasType));
+            AppendVoucherTypeRelations(s, company != null ? new[] { company.OverseasType, company.SecondaryOverseasType } : rows.Select(r => r.OverseasType));
             if (company != null) s.AppendLine(CashFlowTemplate.Render(company.OverseasType, company.SecondaryOverseasType, company.Currency));
             s.AppendLine("    -- 科目");
-            s.AppendLine("    -- 第一部分：本次待导入数据（仅暂存，不写入业务表）。");
-            s.AppendLine("    -- CreditDebitType：指定12个国内科目编码使用固定收付属性，其他科目保留预览值。");
-            if (company != null && company.CompanyCode == CompanySubjectRules.CompanyCode)
-                s.AppendLine("    -- 公司090102固定科目22211201：主账簿21060101/GST-input，副账簿2221010101/成本进项；CustomerType=2，CreditDebitType=NULL。Excel缺少时补充，ExcelRow=0表示补充行。");
-            s.AppendLine("    DECLARE @Import TABLE ([ExcelRow] int," + definition + ", PRIMARY KEY ([OverseasType],[FeeNo]));");
-            // SQL Server limits a direct INSERT VALUES constructor to 1000 rows.
-            for (int offset = 0; offset < rows.Count; offset += 1000)
+            AppendFeeRelations(s, rows, false);
+            if (plan.SubjectRows.Count > 0)
             {
-                s.AppendLine("    INSERT INTO @Import ([ExcelRow]," + columns + ") VALUES");
-                int end = Math.Min(offset + 1000, rows.Count);
-                for (int i = offset; i < end; i++)
-                {
-                    var r = rows[i];
-                    string creditDebitType;
-                    if (!SqlCreditDebitTypes.TryGetValue(r.FeeNo, out creditDebitType)) creditDebitType = r.CreditDebitType;
-                    var values = new[] { r.ExcelRow.ToString(CultureInfo.InvariantCulture), Q(r.FeeNo, false), Q(r.FeeName),
-                        Q(r.FeeNoOverseas, false), Q(r.FeeNameOverseas), Q(r.OverseasType, false), Q(r.Memo), r.CustomerType,
-                        string.IsNullOrWhiteSpace(creditDebitType) ? "NULL" : byte.Parse(creditDebitType).ToString(CultureInfo.InvariantCulture) };
-                    s.AppendLine("        (" + string.Join(",", values) + ")" + (i + 1 == end ? ";" : ","));
-                }
-            }
-            s.AppendLine("    DECLARE @expected int = (SELECT COUNT(*) FROM @Import), @inserted int;");
-            s.AppendLine("    RAISERROR(N'科目数据%d条，正在查询并锁定目标映射。', 10, 1, @expected) WITH NOWAIT;");
-            s.AppendLine("    DECLARE @Existing TABLE (" + definition + ");");
-            s.AppendLine("    INSERT INTO @Existing (" + columns + ")");
-            s.AppendLine("    SELECT " + string.Join(",", columns.Split(',').Select(c => "t." + c)));
-            s.AppendLine("    FROM [dbo].[VoucherFeeRelation] AS t WITH (UPDLOCK,HOLDLOCK)");
-            s.AppendLine("    INNER JOIN @Import AS i ON i.[OverseasType]=t.[OverseasType] AND i.[FeeNo]=t.[FeeNo]");
-            s.AppendLine("    WHERE t.[IsDeleted]=0 OPTION (RECOMPILE);");
-            s.AppendLine("    IF EXISTS (SELECT 1 FROM @Existing GROUP BY [OverseasType],[FeeNo] HAVING COUNT_BIG(*)>1)");
-            s.AppendLine("    BEGIN\r\n        SELECT [OverseasType],[FeeNo],COUNT_BIG(*) AS [重复有效记录数] FROM @Existing GROUP BY [OverseasType],[FeeNo] HAVING COUNT_BIG(*)>1;");
-            s.AppendLine("        THROW 50001, N'目标库存在重复有效映射，详情见结果集。导入已回滚。', 1;\r\n    END;");
-            string diff = string.Join(" OR ", new[] { "FeeName", "FeeNoOverseas", "FeeNameOverseas", "Memo" }.Select(c =>
-                "e.[" + c + "] IS NULL OR CONVERT(varbinary(max),e.[" + c + "])<>CONVERT(varbinary(max),i.[" + c + "])"));
-            diff += " OR e.[CustomerType] IS NULL OR e.[CustomerType]<>i.[CustomerType]";
-            diff += " OR e.[CreditDebitType]<>i.[CreditDebitType] OR (e.[CreditDebitType] IS NULL AND i.[CreditDebitType] IS NOT NULL) OR (e.[CreditDebitType] IS NOT NULL AND i.[CreditDebitType] IS NULL)";
-            string conflict = "FROM @Import AS i INNER JOIN @Existing AS e ON e.[OverseasType]=i.[OverseasType] AND e.[FeeNo]=i.[FeeNo] WHERE " + diff;
-            s.AppendLine("    IF EXISTS (SELECT 1 " + conflict + ")\r\n    BEGIN");
-            s.AppendLine("        SELECT N'映射内容冲突：i为导入内容，e为已有内容' AS [问题],i.*,e.* " + conflict + ";");
-            s.AppendLine("        THROW 50002, N'目标库映射内容冲突，详情见结果集。导入已回滚。', 1;\r\n    END;");
-            s.AppendLine("    RAISERROR(N'目标映射检查完成，正在批量插入。', 10, 1) WITH NOWAIT;");
-            s.AppendLine("    INSERT INTO [dbo].[VoucherFeeRelation] (" + columns + ")");
-            s.AppendLine("    SELECT " + string.Join(",", columns.Split(',').Select(c => "i." + c)) + " FROM @Import AS i");
-            s.AppendLine("    WHERE NOT EXISTS (SELECT 1 FROM @Existing AS e WHERE e.[OverseasType]=i.[OverseasType] AND e.[FeeNo]=i.[FeeNo]) OPTION (RECOMPILE);");
-            s.AppendLine("    SET @inserted = @@ROWCOUNT;");
-            if (updateSendVoucherType)
-            {
-                s.AppendLine("    -- 插入完成后的公司发送凭证类型特例：独立UPDATE，仅处理AccountType包含@01的有效公司关系。");
-                s.AppendLine("    DECLARE @sendVoucherTypeUpdated int = 0;");
-                s.AppendLine("    UPDATE [dbo].[VoucherCompanyRelation] SET [SendVoucherType]=1");
-                s.AppendLine("    WHERE [CompanyCode]='60080305' AND [AccountType] LIKE '%@01%' AND [IsDeleted]=0 AND ([SendVoucherType] IS NULL OR [SendVoucherType]<>1);");
-                s.AppendLine("    SET @sendVoucherTypeUpdated = @@ROWCOUNT;");
+                s.AppendLine("    -- 科目特例");
+                AppendFeeRelations(s, plan.SubjectRows, true);
             }
             s.AppendLine("    COMMIT TRANSACTION;");
             s.AppendLine("    IF @previousLockTimeout=-1 SET LOCK_TIMEOUT -1;\r\n    IF @previousXactAbort=0 SET XACT_ABORT OFF;");
             s.AppendLine("    SELECT @inserted AS [本次新增条数],@expected-@inserted AS [已存在跳过条数],@expected AS [本次数据条数],@voucherTypesInserted AS [凭证类型新增条数],@voucherTypesSkipped AS [凭证类型跳过条数]" +
                 (company != null ? ",@cashFlowInserted AS [现金流新增条数],@cashFlowSkipped AS [现金流跳过条数],@abstractInserted AS [凭证摘要新增条数],@abstractSkipped AS [凭证摘要跳过条数]" : "") +
                 (company != null && company.HasCompany ? ",@companyInserted AS [公司关系新增条数]" : "") +
-                (updateSendVoucherType ? ",@sendVoucherTypeUpdated AS [发送凭证类型更新条数]" : "") + ";");
+                (plan.SubjectRows.Count > 0 ? ",@subjectInserted AS [科目特例新增条数],@subjectExpected-@subjectInserted AS [科目特例跳过条数],@subjectExpected AS [科目特例总条数],@expected+@subjectExpected AS [全部科目数据条数]" : "") + ";");
             s.AppendLine("END TRY\r\nBEGIN CATCH\r\n    IF XACT_STATE() <> 0 ROLLBACK TRANSACTION;");
             s.AppendLine("    IF @previousLockTimeout=-1 SET LOCK_TIMEOUT -1;\r\n    IF @previousXactAbort=0 SET XACT_ABORT OFF;");
             s.AppendLine("    IF ERROR_NUMBER()=1222\r\n        RAISERROR(N'等待数据库锁超时，已回滚。请记录上方SPID，在另一窗口查询阻塞会话；不要反复重试或使用NOLOCK绕过检查。', 10, 1) WITH NOWAIT;");
             s.AppendLine("    THROW;\r\nEND CATCH;\r\nGO");
             return s.ToString();
+        }
+        private static void AppendFeeRelations(StringBuilder s, IList<MappingRow> rows, bool special)
+        {
+            const string columns = "[FeeNo],[FeeName],[FeeNoOverseas],[FeeNameOverseas],[OverseasType],[Memo],[CustomerType],[CreditDebitType]";
+            const string definition = "[FeeNo] varchar(20),[FeeName] nvarchar(400),[FeeNoOverseas] varchar(20),[FeeNameOverseas] nvarchar(400),[OverseasType] varchar(50),[Memo] nvarchar(400),[CustomerType] tinyint,[CreditDebitType] tinyint";
+            string import = special ? "@SubjectImport" : "@Import", existing = special ? "@SubjectExisting" : "@Existing";
+            string expected = special ? "@subjectExpected" : "@expected", inserted = special ? "@subjectInserted" : "@inserted";
+            string label = special ? "科目特例" : "科目";
+            s.AppendLine("    -- 第一部分：本次待导入数据（仅暂存，不写入业务表）。");
+            if (!special) s.AppendLine("    -- CreditDebitType：指定12个国内科目编码使用固定收付属性，其他科目保留预览值。");
+            else s.AppendLine("    -- 科目特例独立处理；配置字段优先于Excel；CreditDebitType=NULL，备注为空；ExcelRow=0表示配置记录。");
+            s.AppendLine("    DECLARE " + import + " TABLE ([ExcelRow] int," + definition + ", PRIMARY KEY ([OverseasType],[FeeNo]));");
+            // SQL Server limits a direct INSERT VALUES constructor to 1000 rows.
+            for (int offset = 0; offset < rows.Count; offset += 1000)
+            {
+                s.AppendLine("    INSERT INTO " + import + " ([ExcelRow]," + columns + ") VALUES");
+                int end = Math.Min(offset + 1000, rows.Count);
+                for (int i = offset; i < end; i++)
+                {
+                    var r = rows[i];
+                    string creditDebitType = r.CreditDebitType;
+                    if (!special) { string fixedValue; if (SqlCreditDebitTypes.TryGetValue(r.FeeNo, out fixedValue)) creditDebitType = fixedValue; }
+                    var values = new[] { r.ExcelRow.ToString(CultureInfo.InvariantCulture), Q(r.FeeNo, false), Q(r.FeeName),
+                        Q(r.FeeNoOverseas, false), Q(r.FeeNameOverseas), Q(r.OverseasType, false), Q(r.Memo), r.CustomerType,
+                        string.IsNullOrWhiteSpace(creditDebitType) ? "NULL" : byte.Parse(creditDebitType).ToString(CultureInfo.InvariantCulture) };
+                    s.AppendLine("        (" + string.Join(",", values) + ")" + (i + 1 == end ? ";" : ","));
+                }
+            }
+            s.AppendLine("    DECLARE " + expected + " int = (SELECT COUNT(*) FROM " + import + "), " + inserted + " int;");
+            s.AppendLine("    RAISERROR(N'" + label + "数据%d条，正在查询并锁定目标映射。', 10, 1, " + expected + ") WITH NOWAIT;");
+            s.AppendLine("    DECLARE " + existing + " TABLE (" + definition + ");");
+            s.AppendLine("    INSERT INTO " + existing + " (" + columns + ")");
+            s.AppendLine("    SELECT " + string.Join(",", columns.Split(',').Select(c => "t." + c)));
+            s.AppendLine("    FROM [dbo].[VoucherFeeRelation] AS t WITH (UPDLOCK,HOLDLOCK)");
+            s.AppendLine("    INNER JOIN " + import + " AS i ON i.[OverseasType]=t.[OverseasType] AND i.[FeeNo]=t.[FeeNo]");
+            s.AppendLine("    WHERE t.[IsDeleted]=0 OPTION (RECOMPILE);");
+            s.AppendLine("    IF EXISTS (SELECT 1 FROM " + existing + " GROUP BY [OverseasType],[FeeNo] HAVING COUNT_BIG(*)>1)");
+            s.AppendLine("    BEGIN\r\n        SELECT [OverseasType],[FeeNo],COUNT_BIG(*) AS [重复有效记录数] FROM " + existing + " GROUP BY [OverseasType],[FeeNo] HAVING COUNT_BIG(*)>1;");
+            s.AppendLine("        THROW 50001, N'" + label + "：目标库存在重复有效映射，详情见结果集。导入已回滚。', 1;\r\n    END;");
+            string diff = string.Join(" OR ", new[] { "FeeName", "FeeNoOverseas", "FeeNameOverseas", "Memo" }.Select(c =>
+                "e.[" + c + "] IS NULL OR CONVERT(varbinary(max),e.[" + c + "])<>CONVERT(varbinary(max),i.[" + c + "])"));
+            diff += " OR e.[CustomerType] IS NULL OR e.[CustomerType]<>i.[CustomerType]";
+            diff += " OR e.[CreditDebitType]<>i.[CreditDebitType] OR (e.[CreditDebitType] IS NULL AND i.[CreditDebitType] IS NOT NULL) OR (e.[CreditDebitType] IS NOT NULL AND i.[CreditDebitType] IS NULL)";
+            string conflict = "FROM " + import + " AS i INNER JOIN " + existing + " AS e ON e.[OverseasType]=i.[OverseasType] AND e.[FeeNo]=i.[FeeNo] WHERE " + diff;
+            s.AppendLine("    IF EXISTS (SELECT 1 " + conflict + ")\r\n    BEGIN");
+            s.AppendLine("        SELECT N'映射内容冲突：i为导入内容，e为已有内容' AS [问题],i.*,e.* " + conflict + ";");
+            s.AppendLine("        THROW 50002, N'" + label + "：目标库映射内容冲突，详情见结果集。导入已回滚。', 1;\r\n    END;");
+            s.AppendLine("    RAISERROR(N'目标映射检查完成，正在批量插入。', 10, 1) WITH NOWAIT;");
+            s.AppendLine("    INSERT INTO [dbo].[VoucherFeeRelation] (" + columns + ")");
+            s.AppendLine("    SELECT " + string.Join(",", columns.Split(',').Select(c => "i." + c)) + " FROM " + import + " AS i");
+            s.AppendLine("    WHERE NOT EXISTS (SELECT 1 FROM " + existing + " AS e WHERE e.[OverseasType]=i.[OverseasType] AND e.[FeeNo]=i.[FeeNo]) OPTION (RECOMPILE);");
+            s.AppendLine("    SET " + inserted + " = @@ROWCOUNT;");
         }
         private static void AppendCompanyRelation(StringBuilder s, CompanyExportOptions company)
         {
@@ -348,9 +341,10 @@ namespace FinanceMappingTool
             {
                 string account = Q(rawAccount, false), insertionType = Q(company.GetCompanyOverseasType(rawAccount), false);
                 string insertionCurrency = Q(company.GetCompanyCurrency(rawAccount), false);
+                string sendVoucherType = company.GetCompanySendVoucherType(rawAccount).ToString(CultureInfo.InvariantCulture);
                 s.AppendLine("    IF NOT EXISTS (SELECT 1 FROM @CompanyExisting WHERE [AccountType]=" + account + ")\r\n    BEGIN");
                 s.AppendLine("        INSERT INTO [dbo].[VoucherCompanyRelation] ([CompanyCode],[AccountType],[OverseasType],[LanguageType],[Memo],[IsRoundOff],[SendVoucherType])");
-                s.AppendLine("        VALUES (" + string.Join(",", new[] { code, account, insertionType, insertionCurrency, memo, "0", "0" }) + ");");
+                s.AppendLine("        VALUES (" + string.Join(",", new[] { code, account, insertionType, insertionCurrency, memo, "0", sendVoucherType }) + ");");
                 s.AppendLine("        SET @companyInserted += 1;\r\n    END;");
             }
         }

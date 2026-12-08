@@ -29,18 +29,25 @@ static class CompanyExportChecks
             string sql=MappingEngine.Sql(rows,"DemoDB",company);Parse(sql);
             Check(sql.Contains("([CompanyCode],[AccountType],[OverseasType],[LanguageType],[Memo],[IsRoundOff],[SendVoucherType])"),"company INSERT explicitly includes nullable SendVoucherType with default zero");
             Check(!sql.Contains("[SendVoucherType] IS NULL") && !sql.Contains("[SendVoucherType]<>"),"existing nullable or configured SendVoucherType does not cause a new company conflict");
-            var sendCompany=new CompanyExportOptions("KDVoucher","60080305","Demo","VND");
-            string sendSql=MappingEngine.Sql(MappingEngine.ForType(seed,"KDVoucher",rule,"VND"),"DemoDB",sendCompany);Parse(sendSql);
-            int sendUpdate=sendSql.IndexOf("UPDATE [dbo].[VoucherCompanyRelation] SET [SendVoucherType]=1",StringComparison.Ordinal);
-            Check(sendUpdate>sendSql.LastIndexOf("INSERT INTO",StringComparison.Ordinal) && sendUpdate<sendSql.IndexOf("COMMIT TRANSACTION",StringComparison.Ordinal),"special company UPDATE runs after every INSERT and before transaction commit");
-            Check(sendSql.Contains("WHERE [CompanyCode]='60080305' AND [AccountType] LIKE '%@01%' AND [IsDeleted]=0 AND ([SendVoucherType] IS NULL OR [SendVoucherType]<>1);"),"post-insert update targets only matching company @01 records that are active and not already one");
-            Check(sendSql.Split(new[]{"UPDATE [dbo].[VoucherCompanyRelation]"},StringSplitOptions.None).Length==2 && !sendSql.Contains("SET [SendVoucherType]=0"),"only one main-ledger update is emitted; subsidiary is not updated");
-            Check(sendSql.Contains("VALUES ('60080305','60080305@01','KDVoucherVND','VND',N'[60080305]Demo',0,0);") && sendSql.Contains("VALUES ('60080305','60080305@02','KDVoucherVND02','CNY',N'[60080305]Demo',0,0);"),"special company still INSERTs zero for both ledgers before independent update");
-            Check(sendSql.IndexOf("SET @inserted = @@ROWCOUNT;",StringComparison.Ordinal)<sendUpdate && sendSql.IndexOf("SET @sendVoucherTypeUpdated = @@ROWCOUNT;",StringComparison.Ordinal)>sendUpdate && sendSql.Contains("@sendVoucherTypeUpdated AS [发送凭证类型更新条数]"),"subject insert counts preserved and special update count reported separately");
-            foreach(string otherCode in new[]{"60080306","060080305",""})
+            foreach (bool strip in new[]{true,false})
             {
-                string otherSql=MappingEngine.Sql(MappingEngine.ForType(seed,"KDVoucher",rule,"VND"),"DemoDB",new CompanyExportOptions("KDVoucher",otherCode,"Demo","VND"));Parse(otherSql);
-                Check(!otherSql.Contains("UPDATE [dbo].[VoucherCompanyRelation]") && !otherSql.Contains("@sendVoucherTypeUpdated"),"send-type exception uses exact UI company code only: "+otherCode);
+                var sendCompany=new CompanyExportOptions("KDVoucher","60080305","Demo","VND",strip);
+                string sendSql=MappingEngine.Sql(MappingEngine.ForType(seed,"KDVoucher",rule,"VND"),"DemoDB",sendCompany);Parse(sendSql);
+                Check(sendSql.Contains("VALUES ('60080305','60080305@01','KDVoucherVND','VND',N'[60080305]Demo',0,1);") && sendSql.Contains("VALUES ('60080305','60080305@02','KDVoucherVND02','CNY',N'[60080305]Demo',0,0);"),"company60080305 main inserts one, secondary inserts zero: strip="+strip);
+                Check(sendCompany.GetCompanySendVoucherType("60080305@01")==1 && sendCompany.GetCompanySendVoucherType("60080305@02")==0,"exact generated account classifies sending type");
+                Check(!sendSql.Contains("UPDATE ") && !sendSql.Contains(" LIKE ") && !sendSql.Contains("@sendVoucherTypeUpdated") && !sendSql.Contains("发送凭证类型更新条数"),"direct INSERT rule emits no post-update or LIKE");
+                foreach(string malformed in new[]{"60080305@010","60080305@01@02","@0160080305@02"})
+                {
+                    bool rejected=false;try{sendCompany.GetCompanySendVoucherType(malformed);}catch(InvalidDataException){rejected=true;}
+                    Check(rejected,"malformed account rejected for sending rule: "+malformed);
+                }
+            }
+            foreach(string otherCode in new[]{"60080306","060080305","60080305@01",""})
+            {
+                var other=new CompanyExportOptions("KDVoucher",otherCode,"Demo","VND");
+                string otherSql=MappingEngine.Sql(MappingEngine.ForType(seed,"KDVoucher",rule,"VND"),"DemoDB",other);Parse(otherSql);
+                Check(!other.HasCompany || other.AccountTypes.All(a=>other.GetCompanySendVoucherType(a)==0),"all other company accounts default sending zero: "+otherCode);
+                Check(!otherSql.Contains("UPDATE ") && !otherSql.Contains("@sendVoucherTypeUpdated"),"other company no sending update: "+otherCode);
             }
             Check(sql.Contains("IF NOT EXISTS (SELECT 1 FROM [dbo].[BaseCurrencyDefine] WHERE [CompanyCode]='000123')") &&
                 sql.Contains("SELECT '000123' AS [CompanyCode],'VND' AS [BaseCurrencyNo],GETDATE() AS [CreateDate],'' AS [NCCAccountType];"),"company base currency uses original UI company code and currency with existence guard");
