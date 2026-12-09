@@ -59,7 +59,7 @@ static class CompanySubjectChecks
             var other=new CompanyExportOptions("Demo",code,"Demo","AUD");
             string otherSql=MappingEngine.Sql(new List<MappingRow>{Row("22211201")},"DemoDB",other);var normal=ReadRows(otherSql);
             Check(normal.Normal.Count==2 && normal.Normal.Single(r=>r[5]==other.OverseasType)[3]=="EXCEL" && normal.Normal.Single(r=>r[5]==other.SecondaryOverseasType)[3]=="22211201" && normal.Normal.All(r=>r[4]=="Excel overseas name" && r[7]=="1" && r[8]=="9"),"other company retains ordinary mappings: "+code);
-            Check(normal.Special.Count==0 && !otherSql.Contains("科目特例") && !otherSql.Contains("GST-input") && !otherSql.Contains("21060101"),"no special SQL or data leaked to unmatched company: "+code);
+            Check(normal.Special.Count==0 && !otherSql.Contains("    -- 科目特例") && !otherSql.Contains("@SubjectImport") && !otherSql.Contains("GST-input") && !otherSql.Contains("21060101"),"no special SQL or data leaked to unmatched company: "+code);
         }
         var nonAud=new CompanyExportOptions("Demo","090102","Demo","VND",false);var nonAudSource=new List<MappingRow>{Row("1001")};nonAudSource[0].OverseasType=nonAud.OverseasType;
         FixedPair(ReadRows(MappingEngine.Sql(nonAudSource,"DemoDB",nonAud)),nonAud);

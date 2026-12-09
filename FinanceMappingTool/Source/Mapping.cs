@@ -222,6 +222,9 @@ namespace FinanceMappingTool
         private static string Q(string s, bool unicode = true)
         { return (unicode ? "N" : "") + "'" + (s ?? "").Replace("'", "''") + "'"; }
 
+        internal static string SqlTable(string database, string table)
+        { return "[" + database.Replace("]", "]]") + "].[dbo].[" + table.Replace("]", "]]") + "]"; }
+
         public static string Sql(IList<MappingRow> rows, string database, CompanyExportOptions company = null, IReadOnlyDictionary<string, string> customerRules = null, IEnumerable<SubjectRule> subjectRules = null)
         {
             var plan = CompanySubjectRules.Prepare(rows, company, customerRules, subjectRules);
@@ -229,7 +232,7 @@ namespace FinanceMappingTool
             if (string.IsNullOrWhiteSpace(database) || database.Length > 128 || database.Any(char.IsControl))
                 throw new InvalidDataException("请填写有效的目标数据库名称（最多128字符）。");
             var s = new StringBuilder();
-            s.AppendLine("-- 财务科目映射导入 v1.7.0；仅 INSERT。");
+            s.AppendLine("-- 财务科目映射导入 v1.7.1；仅 INSERT。");
             s.AppendLine("-- 普通科目与科目特例分批读取目标映射；相同内容跳过，冲突或重复则回滚。默认锁等待10秒；已有有限会话超时则沿用。");
             s.AppendLine("-- 手动取消后，请在原窗口检查 SELECT @@SPID, @@TRANCOUNT, XACT_STATE(); 注意客户端取消不一定进入 CATCH。");
             s.AppendLine("USE [" + database.Replace("]", "]]") + "];\r\nGO\r\nSET NOCOUNT ON;");
@@ -240,18 +243,18 @@ namespace FinanceMappingTool
             s.AppendLine("    DECLARE @sessionId int = @@SPID, @effectiveLockTimeout int = @@LOCK_TIMEOUT;");
             s.AppendLine("    RAISERROR(N'导入会话 SPID=%d，正在处理凭证公司、公司本币、凭证类型、现金流/摘要和科目；锁等待超时设置%d毫秒。', 10, 1, @sessionId, @effectiveLockTimeout) WITH NOWAIT;");
             s.AppendLine("    BEGIN TRANSACTION;");
-            if (company != null && company.HasCompany) AppendCompanyRelation(s, company);
+            if (company != null && company.HasCompany) AppendCompanyRelation(s, company, database);
             else s.AppendLine("    -- 凭证公司\r\n    -- 公司编码为空，跳过公司关系。");
-            if (company != null && company.HasCompany) AppendCompanyBaseCurrency(s, company);
+            if (company != null && company.HasCompany) AppendCompanyBaseCurrency(s, company, database);
             else s.AppendLine("    -- 公司本币\r\n    -- 公司编码为空，跳过公司本币。");
-            AppendVoucherTypeRelations(s, company != null ? new[] { company.OverseasType, company.SecondaryOverseasType } : rows.Select(r => r.OverseasType));
-            if (company != null) s.AppendLine(CashFlowTemplate.Render(company.OverseasType, company.SecondaryOverseasType, company.Currency));
+            AppendVoucherTypeRelations(s, company != null ? new[] { company.OverseasType, company.SecondaryOverseasType } : rows.Select(r => r.OverseasType), database);
+            if (company != null) s.AppendLine(CashFlowTemplate.Render(company.OverseasType, company.SecondaryOverseasType, company.Currency, database));
             s.AppendLine("    -- 科目");
-            AppendFeeRelations(s, rows, false);
+            AppendFeeRelations(s, rows, false, database);
             if (plan.SubjectRows.Count > 0)
             {
                 s.AppendLine("    -- 科目特例");
-                AppendFeeRelations(s, plan.SubjectRows, true);
+                AppendFeeRelations(s, plan.SubjectRows, true, database);
             }
             s.AppendLine("    COMMIT TRANSACTION;");
             s.AppendLine("    IF @previousLockTimeout=-1 SET LOCK_TIMEOUT -1;\r\n    IF @previousXactAbort=0 SET XACT_ABORT OFF;");
@@ -265,7 +268,7 @@ namespace FinanceMappingTool
             s.AppendLine("    THROW;\r\nEND CATCH;\r\nGO");
             return s.ToString();
         }
-        private static void AppendFeeRelations(StringBuilder s, IList<MappingRow> rows, bool special)
+        private static void AppendFeeRelations(StringBuilder s, IList<MappingRow> rows, bool special, string database)
         {
             const string columns = "[FeeNo],[FeeName],[FeeNoOverseas],[FeeNameOverseas],[OverseasType],[Memo],[CustomerType],[CreditDebitType]";
             const string definition = "[FeeNo] varchar(20),[FeeName] nvarchar(400),[FeeNoOverseas] varchar(20),[FeeNameOverseas] nvarchar(400),[OverseasType] varchar(50),[Memo] nvarchar(400),[CustomerType] tinyint,[CreditDebitType] tinyint";
@@ -312,12 +315,12 @@ namespace FinanceMappingTool
             s.AppendLine("        SELECT N'映射内容冲突：i为导入内容，e为已有内容' AS [问题],i.*,e.* " + conflict + ";");
             s.AppendLine("        THROW 50002, N'" + label + "：目标库映射内容冲突，详情见结果集。导入已回滚。', 1;\r\n    END;");
             s.AppendLine("    RAISERROR(N'目标映射检查完成，正在批量插入。', 10, 1) WITH NOWAIT;");
-            s.AppendLine("    INSERT INTO [dbo].[VoucherFeeRelation] (" + columns + ")");
+            s.AppendLine("    INSERT INTO " + SqlTable(database, "VoucherFeeRelation") + " (" + columns + ")");
             s.AppendLine("    SELECT " + string.Join(",", columns.Split(',').Select(c => "i." + c)) + " FROM " + import + " AS i");
             s.AppendLine("    WHERE NOT EXISTS (SELECT 1 FROM " + existing + " AS e WHERE e.[OverseasType]=i.[OverseasType] AND e.[FeeNo]=i.[FeeNo]) OPTION (RECOMPILE);");
             s.AppendLine("    SET " + inserted + " = @@ROWCOUNT;");
         }
-        private static void AppendCompanyRelation(StringBuilder s, CompanyExportOptions company)
+        private static void AppendCompanyRelation(StringBuilder s, CompanyExportOptions company, string database)
         {
             string code = Q(company.CompanyCode, false);
             string type = "CASE [AccountType] " + string.Join(" ", company.AccountTypes.Select(a => "WHEN " + Q(a, false) + " THEN " + Q(company.GetCompanyOverseasType(a), false))) + " END";
@@ -343,22 +346,22 @@ namespace FinanceMappingTool
                 string insertionCurrency = Q(company.GetCompanyCurrency(rawAccount), false);
                 string sendVoucherType = company.GetCompanySendVoucherType(rawAccount).ToString(CultureInfo.InvariantCulture);
                 s.AppendLine("    IF NOT EXISTS (SELECT 1 FROM @CompanyExisting WHERE [AccountType]=" + account + ")\r\n    BEGIN");
-                s.AppendLine("        INSERT INTO [dbo].[VoucherCompanyRelation] ([CompanyCode],[AccountType],[OverseasType],[LanguageType],[Memo],[IsRoundOff],[SendVoucherType])");
+                s.AppendLine("        INSERT INTO " + SqlTable(database, "VoucherCompanyRelation") + " ([CompanyCode],[AccountType],[OverseasType],[LanguageType],[Memo],[IsRoundOff],[SendVoucherType])");
                 s.AppendLine("        VALUES (" + string.Join(",", new[] { code, account, insertionType, insertionCurrency, memo, "0", sendVoucherType }) + ");");
                 s.AppendLine("        SET @companyInserted += 1;\r\n    END;");
             }
         }
-        private static void AppendCompanyBaseCurrency(StringBuilder s, CompanyExportOptions company)
+        private static void AppendCompanyBaseCurrency(StringBuilder s, CompanyExportOptions company, string database)
         {
             string code = Q(company.CompanyCode, false), currency = Q(company.Currency, false);
             s.AppendLine("    -- 公司本币");
             s.AppendLine("    IF NOT EXISTS (SELECT 1 FROM [dbo].[BaseCurrencyDefine] WHERE [CompanyCode]=" + code + ")");
             s.AppendLine("    BEGIN");
-            s.AppendLine("        INSERT INTO [dbo].[BaseCurrencyDefine] ([CompanyCode],[BaseCurrencyNo],[CreateDate],[NCCAccountType])");
+            s.AppendLine("        INSERT INTO " + SqlTable(database, "BaseCurrencyDefine") + " ([CompanyCode],[BaseCurrencyNo],[CreateDate],[NCCAccountType])");
             s.AppendLine("        SELECT " + code + " AS [CompanyCode]," + currency + " AS [BaseCurrencyNo],GETDATE() AS [CreateDate],'' AS [NCCAccountType];");
             s.AppendLine("    END;");
         }
-        private static void AppendVoucherTypeRelations(StringBuilder s, IEnumerable<string> mappingTypes)
+        private static void AppendVoucherTypeRelations(StringBuilder s, IEnumerable<string> mappingTypes, string database)
         {
             string[] codes = { "A", "B", "C", "D", "E", "F", "G", "H", "01" };
             var types = mappingTypes.Distinct(StringComparer.Ordinal).ToList();
@@ -373,7 +376,7 @@ namespace FinanceMappingTool
                 foreach (string code in codes)
                 {
                     string value = Q(code, false);
-                    s.AppendLine("        INSERT INTO [dbo].[VoucherTypeRelation] ([NCCVoucherType],[OverseasVoucherType],[OverseasType],[Memo])");
+                    s.AppendLine("        INSERT INTO " + SqlTable(database, "VoucherTypeRelation") + " ([NCCVoucherType],[OverseasVoucherType],[OverseasType],[Memo])");
                     s.AppendLine("        VALUES (" + value + "," + value + "," + overseas + ",'');");
                     s.AppendLine("        SET @voucherTypesInserted += @@ROWCOUNT;");
                 }

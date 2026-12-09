@@ -18,7 +18,7 @@ namespace FinanceMappingTool
             }
             return hasLetter ? value + " " : value;
         }
-        public static string Render(string primaryType, string secondaryType, string currency)
+        public static string Render(string primaryType, string secondaryType, string currency, string database)
         {
             if (CompanyExportOptions.ComposeSecondaryMappingType(primaryType) != secondaryType)
                 throw new InvalidDataException("现金流副账簿类型必须为主账簿类型追加02。");
@@ -29,12 +29,17 @@ namespace FinanceMappingTool
                 using (var reader = new StreamReader(stream))
                 {
                     var values = new Dictionary<string,string> { {"{{PRIMARY_TYPE}}",Literal(primaryType)},
-                        {"{{SECONDARY_TYPE}}",Literal(secondaryType)},{"{{CURRENCY}}",Literal(currency)} };
+                        {"{{SECONDARY_TYPE}}",Literal(secondaryType)},{"{{CURRENCY}}",Literal(currency)},
+                        {"{{AUXILIARY_TABLE}}",MappingEngine.SqlTable(database, "VoucherAuxiliaryRelation")},
+                        {"{{ABSTRACT_TABLE}}",MappingEngine.SqlTable(database, "VoucherAbstractRelation")} };
                     // Only format the second string literal (TranslateAuxiliary) of abstract INSERTs.
                     string template = Regex.Replace(reader.ReadToEnd(),
                         @"(INSERT INTO dbo\.VoucherAbstractRelation\([^\r\n]*?\)\s*VALUES\s*\(\s*N?'(?:''|[^'])*'\s*,\s*N?')((?:''|[^'])*)(')",
                         m => m.Groups[1].Value + AddEnglishSeparator(m.Groups[2].Value) + m.Groups[3].Value);
-                    return Regex.Replace(template, @"\{\{(?:PRIMARY_TYPE|SECONDARY_TYPE|CURRENCY)\}\}", m => values[m.Value]);
+                    // Qualify fixed template targets before inserting any user-provided values.
+                    template = template.Replace("INSERT INTO dbo.VoucherAuxiliaryRelation", "INSERT INTO {{AUXILIARY_TABLE}}")
+                        .Replace("INSERT INTO dbo.VoucherAbstractRelation", "INSERT INTO {{ABSTRACT_TABLE}}");
+                    return Regex.Replace(template, @"\{\{(?:PRIMARY_TYPE|SECONDARY_TYPE|CURRENCY|AUXILIARY_TABLE|ABSTRACT_TABLE)\}\}", m => values[m.Value]);
                 }
             }
         }

@@ -51,7 +51,7 @@ static class CompanyExportChecks
             }
             Check(sql.Contains("IF NOT EXISTS (SELECT 1 FROM [dbo].[BaseCurrencyDefine] WHERE [CompanyCode]='000123')") &&
                 sql.Contains("SELECT '000123' AS [CompanyCode],'VND' AS [BaseCurrencyNo],GETDATE() AS [CreateDate],'' AS [NCCAccountType];"),"company base currency uses original UI company code and currency with existence guard");
-            Check(sql.Split(new[]{"INSERT INTO [dbo].[BaseCurrencyDefine]"},StringSplitOptions.None).Length==2,"company base currency generated once for both ledgers");
+            Check(sql.Split(new[]{"INSERT INTO [DemoDB].[dbo].[BaseCurrencyDefine]"},StringSplitOptions.None).Length==2,"company base currency generated once for both ledgers");
             int baseCurrency=sql.IndexOf("    -- 公司本币",StringComparison.Ordinal);
             Check(sql.IndexOf("BEGIN TRANSACTION",StringComparison.Ordinal)<sql.IndexOf("    -- 凭证公司",StringComparison.Ordinal) &&
                 sql.IndexOf("    -- 凭证公司",StringComparison.Ordinal)<baseCurrency && baseCurrency<sql.IndexOf("    -- 凭证类型",StringComparison.Ordinal) &&
@@ -62,13 +62,13 @@ static class CompanyExportChecks
             Check(sql.Contains("CONVERT(varbinary(max),CASE [AccountType] WHEN '123@01' THEN 'VND' WHEN '123@02' THEN 'CNY' END)"),"existing company currency conflict checks expect UI currency for main and CNY for secondary");
             Check(sql.Contains("WHEN '123@01' THEN 'KDVoucherVND'") && sql.Contains("WHEN '123@02' THEN 'KDVoucherVND02'"),"existing company checks use per-account expected OverseasType");
             Check(rows[0].OverseasType=="KDVoucherVND" && sql.Contains("VALUES ('A','A','KDVoucherVND','');") && sql.Contains("VALUES ('A','A','KDVoucherVND02','');"),"subject and voucher types use currency-based main and secondary ledgers");
-            Check(sql.Split(new[]{"INSERT INTO [dbo].[VoucherCompanyRelation]"},StringSplitOptions.None).Length==3,"exactly two company INSERT statements");
+            Check(sql.Split(new[]{"INSERT INTO [DemoDB].[dbo].[VoucherCompanyRelation]"},StringSplitOptions.None).Length==3,"exactly two company INSERT statements");
             Check(sql.Contains("GROUP BY [AccountType] HAVING COUNT_BIG(*)>1") &&
                 sql.Contains("IF NOT EXISTS (SELECT 1 FROM @CompanyExisting WHERE [AccountType]='123@01')") &&
                 sql.Contains("IF NOT EXISTS (SELECT 1 FROM @CompanyExisting WHERE [AccountType]='123@02')"),"duplicate/existence checks distinguish the two accounts");
             Check(sql.Split(new[]{"SET @companyInserted += 1;"},StringSplitOptions.None).Length==3 && !sql.Contains("SET @companyInserted = 1;"),"company insert count accumulates both new accounts");
             Check(sql.Contains("[CompanyCode]='000123' AND [AccountType] IN ('123@01','123@02') AND [IsDeleted]=0") && sql.Contains("THROW 50006") && sql.Contains("THROW 50007"),"repeat company deployment checks active key, duplicates and conflicting contents");
-            int transaction=sql.IndexOf("BEGIN TRANSACTION",StringComparison.Ordinal), companyInsert=sql.IndexOf("INSERT INTO [dbo].[VoucherCompanyRelation]",StringComparison.Ordinal);
+            int transaction=sql.IndexOf("BEGIN TRANSACTION",StringComparison.Ordinal), companyInsert=sql.IndexOf("INSERT INTO [DemoDB].[dbo].[VoucherCompanyRelation]",StringComparison.Ordinal);
             Check(transaction<companyInsert && companyInsert<sql.IndexOf("COMMIT TRANSACTION",StringComparison.Ordinal) && sql.Contains("ROLLBACK TRANSACTION"),"company and subject imports share transaction rollback");
             Check(sql.Contains("@companyInserted AS [公司关系新增条数]"),"company insert count included");
             var two=MappingEngine.ForType(seed,"KDVoucher02",rule,"CNY");
