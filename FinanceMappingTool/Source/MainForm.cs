@@ -47,7 +47,7 @@ namespace FinanceMappingTool
 
         public MainForm()
         {
-            Text = "财务科目对照导入工具 v1.8.0";
+            Text = "财务科目对照导入工具 v1.8.1";
             Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             Font = new Font("Microsoft YaHei UI", 9F);
             StartPosition = FormStartPosition.CenterScreen;
@@ -166,7 +166,7 @@ namespace FinanceMappingTool
                         var selected = session.AutomaticMapping;
                         if (selected.Count != ExcelSchema.Fields.Count)
                         {
-                            using (var mappingDialog = new ColumnMappingForm(session.Columns, selected))
+                            using (var mappingDialog = new ColumnMappingForm(session.Columns, selected, session.SourceDescription))
                             {
                                 if (mappingDialog.ShowDialog(this) != DialogResult.OK)
                                 {
@@ -176,7 +176,7 @@ namespace FinanceMappingTool
                                 selected = mappingDialog.Mapping;
                             }
                         }
-                        selectedSources = ExcelSchema.Fields.Select(f => f.Header + " ← " +
+                        selectedSources = ExcelSchema.Fields.Select(f => f.DisplayName + " ← " +
                             session.Columns.First(c => c.Number == selected[f.Field]).Label).ToArray();
                         result = await Task.Run(() => session.Read(selected, ruleFile));
                     }
