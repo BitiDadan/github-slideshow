@@ -5,6 +5,7 @@
     <Compile Include="../Source/CustomerTypeRules.cs" Link="CustomerTypeRules.cs" />
     <Compile Include="../Source/CompanyExportOptions.cs" Link="CompanyExportOptions.cs" />
     <Compile Include="../Source/CompanySubjectRules.cs" Link="CompanySubjectRules.cs" />
+    <Compile Include="../Source/CashFlowRules.cs" Link="CashFlowRules.cs" />
     <Compile Include="../Source/CashFlowTemplate.cs" Link="CashFlowTemplate.cs" />
     <EmbeddedResource Include="../Source/cash-flow-template.sql" LogicalName="FinanceMappingTool.cash-flow-template.sql" />
     <Compile Include="../Source/ExcelImport.cs" Link="ExcelImport.cs" />

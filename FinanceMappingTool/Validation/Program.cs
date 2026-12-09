@@ -74,6 +74,7 @@ class SqlGenerationChecks
         CustomerTypeChecks.Run();
         CompanySubjectChecks.Run();
         QualifiedInsertChecks.Run();
+        ManualCashFlowChecks.Run();
         foreach (string script in args) Parse(File.ReadAllText(script), Path.GetFileName(script));
         Console.WriteLine("Generation and parser checks only; no SQL Server was executed.");
     }
