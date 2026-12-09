@@ -36,9 +36,11 @@ namespace FinanceMappingTool
                     string template = Regex.Replace(reader.ReadToEnd(),
                         @"(INSERT INTO dbo\.VoucherAbstractRelation\([^\r\n]*?\)\s*VALUES\s*\(\s*N?'(?:''|[^'])*'\s*,\s*N?')((?:''|[^'])*)(')",
                         m => m.Groups[1].Value + AddEnglishSeparator(m.Groups[2].Value) + m.Groups[3].Value);
-                    // Qualify fixed template targets before inserting any user-provided values.
+                    // Qualify fixed template reads and writes before inserting any user-provided values.
                     template = template.Replace("INSERT INTO dbo.VoucherAuxiliaryRelation", "INSERT INTO {{AUXILIARY_TABLE}}")
-                        .Replace("INSERT INTO dbo.VoucherAbstractRelation", "INSERT INTO {{ABSTRACT_TABLE}}");
+                        .Replace("INSERT INTO dbo.VoucherAbstractRelation", "INSERT INTO {{ABSTRACT_TABLE}}")
+                        .Replace("[dbo].[VoucherAuxiliaryRelation]", "{{AUXILIARY_TABLE}}")
+                        .Replace("[dbo].[VoucherAbstractRelation]", "{{ABSTRACT_TABLE}}");
                     return Regex.Replace(template, @"\{\{(?:PRIMARY_TYPE|SECONDARY_TYPE|CURRENCY|AUXILIARY_TABLE|ABSTRACT_TABLE)\}\}", m => values[m.Value]);
                 }
             }

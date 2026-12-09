@@ -232,7 +232,7 @@ namespace FinanceMappingTool
             if (string.IsNullOrWhiteSpace(database) || database.Length > 128 || database.Any(char.IsControl))
                 throw new InvalidDataException("请填写有效的目标数据库名称（最多128字符）。");
             var s = new StringBuilder();
-            s.AppendLine("-- 财务科目映射导入 v1.7.1；仅 INSERT。");
+            s.AppendLine("-- 财务科目映射导入 v1.7.2；仅 INSERT。");
             s.AppendLine("-- 普通科目与科目特例分批读取目标映射；相同内容跳过，冲突或重复则回滚。默认锁等待10秒；已有有限会话超时则沿用。");
             s.AppendLine("-- 手动取消后，请在原窗口检查 SELECT @@SPID, @@TRANCOUNT, XACT_STATE(); 注意客户端取消不一定进入 CATCH。");
             s.AppendLine("USE [" + database.Replace("]", "]]") + "];\r\nGO\r\nSET NOCOUNT ON;");
@@ -300,7 +300,7 @@ namespace FinanceMappingTool
             s.AppendLine("    DECLARE " + existing + " TABLE (" + definition + ");");
             s.AppendLine("    INSERT INTO " + existing + " (" + columns + ")");
             s.AppendLine("    SELECT " + string.Join(",", columns.Split(',').Select(c => "t." + c)));
-            s.AppendLine("    FROM [dbo].[VoucherFeeRelation] AS t WITH (UPDLOCK,HOLDLOCK)");
+            s.AppendLine("    FROM " + SqlTable(database, "VoucherFeeRelation") + " AS t WITH (UPDLOCK,HOLDLOCK)");
             s.AppendLine("    INNER JOIN " + import + " AS i ON i.[OverseasType]=t.[OverseasType] AND i.[FeeNo]=t.[FeeNo]");
             s.AppendLine("    WHERE t.[IsDeleted]=0 OPTION (RECOMPILE);");
             s.AppendLine("    IF EXISTS (SELECT 1 FROM " + existing + " GROUP BY [OverseasType],[FeeNo] HAVING COUNT_BIG(*)>1)");
@@ -332,7 +332,7 @@ namespace FinanceMappingTool
             s.AppendLine("    -- @01的OverseasType为映射类型+UI币制；@02再加02。LanguageType：@01使用UI币制，@02固定CNY。");
             s.AppendLine("    DECLARE @companyInserted int = 0;");
             s.AppendLine("    DECLARE @CompanyExisting TABLE ([AccountType] varchar(20),[OverseasType] varchar(50),[LanguageType] varchar(50),[Memo] nvarchar(400),[IsRoundOff] tinyint);");
-            s.AppendLine("    INSERT INTO @CompanyExisting SELECT [AccountType],[OverseasType],[LanguageType],[Memo],[IsRoundOff] FROM [dbo].[VoucherCompanyRelation] WITH (UPDLOCK,HOLDLOCK)");
+            s.AppendLine("    INSERT INTO @CompanyExisting SELECT [AccountType],[OverseasType],[LanguageType],[Memo],[IsRoundOff] FROM " + SqlTable(database, "VoucherCompanyRelation") + " WITH (UPDLOCK,HOLDLOCK)");
             s.AppendLine("    WHERE [CompanyCode]=" + code + " AND [AccountType] IN (" + string.Join(",", accounts) + ") AND [IsDeleted]=0;");
             s.AppendLine("    IF EXISTS (SELECT 1 FROM @CompanyExisting GROUP BY [AccountType] HAVING COUNT_BIG(*)>1)");
             s.AppendLine("        THROW 50006, N'同一公司编码和账套已有多条有效关系，请核实重复数据。', 1;");
@@ -355,7 +355,7 @@ namespace FinanceMappingTool
         {
             string code = Q(company.CompanyCode, false), currency = Q(company.Currency, false);
             s.AppendLine("    -- 公司本币");
-            s.AppendLine("    IF NOT EXISTS (SELECT 1 FROM [dbo].[BaseCurrencyDefine] WHERE [CompanyCode]=" + code + ")");
+            s.AppendLine("    IF NOT EXISTS (SELECT 1 FROM " + SqlTable(database, "BaseCurrencyDefine") + " WHERE [CompanyCode]=" + code + ")");
             s.AppendLine("    BEGIN");
             s.AppendLine("        INSERT INTO " + SqlTable(database, "BaseCurrencyDefine") + " ([CompanyCode],[BaseCurrencyNo],[CreateDate],[NCCAccountType])");
             s.AppendLine("        SELECT " + code + " AS [CompanyCode]," + currency + " AS [BaseCurrencyNo],GETDATE() AS [CreateDate],'' AS [NCCAccountType];");
@@ -370,7 +370,7 @@ namespace FinanceMappingTool
             foreach (string type in types)
             {
                 string overseas = Q(type, false);
-                s.AppendLine("    IF EXISTS (SELECT 1 FROM [dbo].[VoucherTypeRelation] WITH (UPDLOCK,HOLDLOCK) WHERE [OverseasType]=" + overseas + ")");
+                s.AppendLine("    IF EXISTS (SELECT 1 FROM " + SqlTable(database, "VoucherTypeRelation") + " WITH (UPDLOCK,HOLDLOCK) WHERE [OverseasType]=" + overseas + ")");
                 s.AppendLine("        SET @voucherTypesSkipped += " + codes.Length + ";");
                 s.AppendLine("    ELSE\r\n    BEGIN");
                 foreach (string code in codes)

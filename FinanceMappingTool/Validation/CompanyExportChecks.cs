@@ -49,7 +49,7 @@ static class CompanyExportChecks
                 Check(!other.HasCompany || other.AccountTypes.All(a=>other.GetCompanySendVoucherType(a)==0),"all other company accounts default sending zero: "+otherCode);
                 Check(!otherSql.Contains("UPDATE ") && !otherSql.Contains("@sendVoucherTypeUpdated"),"other company no sending update: "+otherCode);
             }
-            Check(sql.Contains("IF NOT EXISTS (SELECT 1 FROM [dbo].[BaseCurrencyDefine] WHERE [CompanyCode]='000123')") &&
+            Check(sql.Contains("IF NOT EXISTS (SELECT 1 FROM [DemoDB].[dbo].[BaseCurrencyDefine] WHERE [CompanyCode]='000123')") &&
                 sql.Contains("SELECT '000123' AS [CompanyCode],'VND' AS [BaseCurrencyNo],GETDATE() AS [CreateDate],'' AS [NCCAccountType];"),"company base currency uses original UI company code and currency with existence guard");
             Check(sql.Split(new[]{"INSERT INTO [DemoDB].[dbo].[BaseCurrencyDefine]"},StringSplitOptions.None).Length==2,"company base currency generated once for both ledgers");
             int baseCurrency=sql.IndexOf("    -- 公司本币",StringComparison.Ordinal);

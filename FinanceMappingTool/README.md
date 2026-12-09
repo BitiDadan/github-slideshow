@@ -1,4 +1,4 @@
-# 财务科目对照导入工具 v1.7.1
+# 财务科目对照导入工具 v1.7.2
 
 C# / WinForms / .NET Framework 4.8。读取 Excel 科目对照表，预览后生成 SQL Server 2014 兼容的导入脚本，或导出一个含两个工作表的 Excel 文件。不需要安装 Office、Python 或数据库客户端组件，程序不连接数据库。
 
@@ -6,7 +6,7 @@ C# / WinForms / .NET Framework 4.8。读取 Excel 科目对照表，预览后生
 
 ## 下载、运行和编译
 
-- 下载：打开 `Downloads/FinanceMappingTool-v1.7.1.zip`，点击 GitHub 的 **Download raw file**，完整解压后运行 `Program/FinanceMappingTool.exe`。
+- 下载：打开 `Downloads/FinanceMappingTool-v1.7.2.zip`，点击 GitHub 的 **Download raw file**，完整解压后运行 `Program/FinanceMappingTool.exe`。
 - 运行环境：Windows、.NET Framework 4.8。
 - VS 2022：安装“.NET 桌面开发”工作负载及 .NET Framework 4.8 开发包，打开 `Source/FinanceMappingTool.sln`，还原 NuGet 后生成。
 - 本机测试可使用 `Source/bin/Debug/net48`；正式部署建议使用 `Source/bin/Release/net48`。
@@ -356,7 +356,7 @@ Override只有在enabled完整等于true、原国内与原海外编码同时匹�
 - 此前单独提供的科目CreditDebitType维护UPDATE不属于软件功能，不加入生成脚本。已取消跨OverseasType比较FeeNoOverseas的前置检查。
 - 除R06匹配的科目特例外，不自动增加Excel中不存在的科目；成功读取和校验报表后才可从界面导出。
 - 公司与科目关系的ID、CreateDate、IsDeleted使用相应表的默认约束；表结构必须与脚本字段及类型一致。
-- 所有物理业务表的INSERT目标使用三段完整地址 `[目标数据库].[dbo].[表名]`，数据库名取UI【目标数据库】，包含公司、本币、凭证类型、现金流/辅助核算、摘要、普通科目及科目特例；表变量保持原写法。数据库名中的右方括号按SQL标识符规则转义。
+- 所有物理业务表的INSERT目标、读取、IF EXISTS/IF NOT EXISTS存在性判断及冲突校验均使用三段完整地址 `[目标数据库].[dbo].[表名]`，数据库名取UI【目标数据库】，包含公司、本币、凭证类型、现金流/辅助核算、摘要、普通科目及科目特例；表变量保持原写法。数据库名中的右方括号按SQL标识符规则转义。
 - SQL以UTF-8 BOM保存，Unicode内容使用N字符串，单引号转义。固定编码如01按字符串输出，CreditDebitType空值使用SQL NULL。
 - SQL Server 2014直接INSERT VALUES最多1000行；科目暂存数据按此上限分批输出。
 - 当前窗口已有未结束事务时拒绝导入；不会自动提交或回滚原事务。
