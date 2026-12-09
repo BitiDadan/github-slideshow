@@ -30,8 +30,24 @@ static class ManualCashFlowChecks
         var v=new AuxRows();tree.Accept(v);return v.Rows;
     }
     static string JsonFor(List<string[]> rows,string type){return rows.Single(r=>r[0]=="0007"&&r[5]==type)[4];}
+    static void CheckJsonPaste()
+    {
+        var rows = CashFlowRules.EmptyMaps();
+        string json = "[\n  {\n    \"key\": \"1111\",\n    \"value\": \"CFI-ID-01.01.01\"\n  },\n  {\n    \"key\": \"1121\",\n    \"value\": \"CFI-ID-01.02.01\"\n  },\n  {\n    \"key\": \"111310\",\n    \"value\": \"CFI-ID-01.01.02\"\n  },\n  {\n    \"key\": \"111313\",\n    \"value\": \"CFI-ID-01.01.02\"\n  },\n  {\n    \"key\": \"111314\",\n    \"value\": \"CFI-IFRS-01.01.03.11\"\n  },\n  {\n    \"key\": \"112410\",\n    \"value\": \"CFI-ID-01.02.04\"\n  },\n  {\n    \"key\": \"112413\",\n    \"value\": \"CFI-ID-01.02.04\"\n  },\n  {\n    \"key\": \"112414\",\n    \"value\": \"CFI-IFRS-01.02.04.12\"\n  }\n]";
+        int count;
+        var filled = CashFlowRules.FillFromJson(rows.AsEnumerable().Reverse(), json, out count);
+        Check(count == 8 && filled.Select(r => r.Source).SequenceEqual(rows.Select(r => r.Source).Reverse()), "JSON paste matches all eight sample keys in current grid order");
+        using (var expected = JsonDocument.Parse(json))
+            Check(expected.RootElement.EnumerateArray().All(pair => filled.Single(r => r.Source == pair.GetProperty("key").GetString()).Target == pair.GetProperty("value").GetString()), "sample values fill by key, including duplicate targets");
+        var partial = CashFlowRules.FillFromJson(filled, @"[{""value"":""0009"",""key"":""1111""}]", out count);
+        Check(count == 1 && partial.Single(r => r.Source == "1111").Target == "0009" && partial.Take(7).Select(r=>r.Target).SequenceEqual(filled.Take(7).Select(r=>r.Target)), "partial paste preserves untouched targets and text zeros");
+        foreach (var invalid in new[] { "", "{", "[]", "{}", "[true]", @"[{""key"":1111,""value"":""A""}]", @"[{""key"":""1111""}]", @"[{""key"":""1111"",""value"":"" ""}]", @"[{""key"":""1111"",""value"":""A""},{""key"":""01111"",""value"":""B""}]", @"[{""key"":""1111"",""value"":""A""},{""key"":""1111"",""value"":""B""}]" })
+            Reject(() => CashFlowRules.FillFromJson(rows, invalid, out count), "invalid paste rejected as one batch");
+        Check(rows.All(r => r.Target == ""), "original rows remain intact after a rejected paste or unconfirmed edits");
+    }
     public static void Run()
     {
+        CheckJsonPaste();
         var empty=CashFlowRules.EmptyMaps();
         Check(empty.Select(r=>r.Source).SequenceEqual(new[]{"1111","1121","111310","111313","111314","112410","112413","112414"})&&empty.All(r=>r.Target==""),"new maintenance page gets exact eight original codes and blank targets");
         empty[0].Target="edit";Check(CashFlowRules.EmptyMaps()[0].Target=="","default input rows never share mutable state");

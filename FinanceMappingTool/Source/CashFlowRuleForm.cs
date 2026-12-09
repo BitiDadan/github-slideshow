@@ -12,6 +12,8 @@ namespace FinanceMappingTool
         private readonly TextBox company = new TextBox { Width=150, MaxLength=17 };
         private readonly ComboBox ledger = new ComboBox { Width=100, DropDownStyle=ComboBoxStyle.DropDownList };
         private readonly TextBox sourceCompany = new TextBox { Width=150, MaxLength=17 };
+        private readonly TextBox jsonInput = new TextBox { Multiline=true, ScrollBars=ScrollBars.Vertical,
+            Dock=DockStyle.Fill, AcceptsReturn=true, MaxLength=0 };
         private readonly Label current = new Label { AutoSize=true };
         private readonly DataGridView grid = new DataGridView { Dock=DockStyle.Fill, AutoGenerateColumns=false,
             AllowUserToAddRows=true, AllowUserToDeleteRows=true, RowHeadersVisible=true,
@@ -25,11 +27,13 @@ namespace FinanceMappingTool
         {
             file=ruleFile; Text="手动设置现金流"; Font=new Font("Microsoft YaHei UI",9F);
             AutoScaleMode=AutoScaleMode.Dpi; StartPosition=FormStartPosition.CenterParent;
-            Size=new Size(850,640); MinimumSize=new Size(700,510);
+            Size=new Size(850,710); MinimumSize=new Size(700,570);
             ledger.Items.AddRange(new object[]{"@01","@02"}); ledger.SelectedIndex=0; company.Text=currentCompany ?? "";
-            var layout=new TableLayoutPanel { Dock=DockStyle.Fill, Padding=new Padding(12), ColumnCount=1, RowCount=6 };
+            var layout=new TableLayoutPanel { Dock=DockStyle.Fill, Padding=new Padding(12), ColumnCount=1, RowCount=8 };
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize)); layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize)); layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute,80));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent,100)); layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.Controls.Add(new Label { AutoSize=true, MaximumSize=new Size(790,0), Text=
                 "按公司编码＋主/副账簿保存现金流（0007）。公司编码按文本保留前导零。无配置时默认显示8个原编号，目标编号留空。\r\n可修改、增删对应关系，目标编号填完整后保存。复制只匹配源公司的当前账簿；生成SQL时分别应用到主、副账簿。" },0,0);
@@ -37,15 +41,28 @@ namespace FinanceMappingTool
             var reload=new Button { Text="读取配置",AutoSize=true };scope.Controls.Add(reload);layout.Controls.Add(scope,0,1);
             var copyRow=Row();Add(copyRow,"源公司编码",sourceCompany);
             var copy=new Button { Text="复制",AutoSize=true };copyRow.Controls.Add(copy);layout.Controls.Add(copyRow,0,2);
-            layout.Controls.Add(current,0,3);
+            var jsonActions = Row();
+            var fill = new Button { Text="解析并填充", AutoSize=true };
+            Add(jsonActions, "现金流 JSON", fill);
+            layout.Controls.Add(jsonActions, 0, 3);
+            layout.Controls.Add(jsonInput, 0, 4);
+            layout.Controls.Add(current, 0, 5);
+            fill.Click += (sender, args) => Attempt(() => {
+                if (!SwitchContext()) return;
+                int matched;
+                var filled = CashFlowRules.FillFromJson(ReadRows(), jsonInput.Text, out matched);
+                SetRows(filled);
+                restoreDefault = false;
+                current.Text = "已为当前账簿 " + activeLedger + " 填充 " + matched + " 个目标编号，请核对后保存。";
+            });
             grid.ColumnHeadersHeightSizeMode=DataGridViewColumnHeadersHeightSizeMode.DisableResizing;grid.ColumnHeadersHeight=40;
             grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText="原编号",DataPropertyName="Source",MaxInputLength=100,SortMode=DataGridViewColumnSortMode.NotSortable });
             grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText="目标编号",DataPropertyName="Target",MaxInputLength=100,SortMode=DataGridViewColumnSortMode.NotSortable });
-            layout.Controls.Add(grid,0,4);
+            layout.Controls.Add(grid,0,6);
             var actions=new FlowLayoutPanel { AutoSize=true,Dock=DockStyle.Fill,FlowDirection=FlowDirection.RightToLeft };
             var cancel=new Button { Text="取消",AutoSize=true,DialogResult=DialogResult.Cancel };
             var save=new Button { Text="保存并应用",AutoSize=true };var reset=new Button { Text="恢复内置默认",AutoSize=true };
-            actions.Controls.Add(cancel);actions.Controls.Add(save);actions.Controls.Add(reset);layout.Controls.Add(actions,0,5);
+            actions.Controls.Add(cancel);actions.Controls.Add(save);actions.Controls.Add(reset);layout.Controls.Add(actions,0,7);
             Controls.Add(layout);CancelButton=cancel;
             company.Leave+=(s,e)=>Attempt(()=>SwitchContext());
             ledger.SelectedIndexChanged+=(s,e)=> { if(!loading) Attempt(()=>SwitchContext()); };
@@ -122,6 +139,7 @@ namespace FinanceMappingTool
             string selectedCompany=company.Text.Trim(),selectedLedger=(string)ledger.SelectedItem;
             var saved=config.SingleOrDefault(r=>r.CompanyCode==selectedCompany && r.AccountType==selectedLedger);
             SetRows(saved==null?CashFlowRules.EmptyMaps():saved.Maps);
+            jsonInput.Clear();
             activeCompany=selectedCompany;activeLedger=selectedLedger;restoreDefault=false;original=items.Select(r=>r.Copy()).ToList();
             current.Text="当前维护：公司 "+(activeCompany.Length==0?"（未填写）":activeCompany)+" / "+activeLedger+"。"+(saved==null?"尚无手动配置，SQL使用内置固定内容。":"已读取本地配置。");
         }

@@ -232,7 +232,7 @@ namespace FinanceMappingTool
             if (string.IsNullOrWhiteSpace(database) || database.Length > 128 || database.Any(char.IsControl))
                 throw new InvalidDataException("请填写有效的目标数据库名称（最多128字符）。");
             var s = new StringBuilder();
-            s.AppendLine("-- 财务科目映射导入 v1.8.1；仅 INSERT。");
+            s.AppendLine("-- 财务科目映射导入 v1.9.0；仅 INSERT。");
             s.AppendLine("-- 普通科目与科目特例分批读取目标映射；相同内容跳过，冲突或重复则回滚。默认锁等待10秒；已有有限会话超时则沿用。");
             s.AppendLine("-- 手动取消后，请在原窗口检查 SELECT @@SPID, @@TRANCOUNT, XACT_STATE(); 注意客户端取消不一定进入 CATCH。");
             s.AppendLine("USE [" + database.Replace("]", "]]") + "];\r\nGO\r\nSET NOCOUNT ON;");

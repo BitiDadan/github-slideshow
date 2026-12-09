@@ -3,6 +3,9 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Xml.Linq;
+using System.Xml;
+using System.Runtime.Serialization.Json;
+using System.Text;
 
 namespace FinanceMappingTool
 {
@@ -30,6 +33,57 @@ namespace FinanceMappingTool
                 throw new InvalidDataException(label + "须为1～" + max + "个无空格的ASCII字符；编码按文本保存，保留前导零。");
             return value;
         }
+        // Work on copies so an invalid entry cannot partially apply a paste.
+        internal static List<CashFlowMap> FillFromJson(IEnumerable<CashFlowMap> rows, string json, out int matched)
+        {
+            if (string.IsNullOrWhiteSpace(json))
+                throw new InvalidDataException("请先粘贴现金流 JSON 数组。");
+
+            XElement array;
+            try
+            {
+                using (var reader = JsonReaderWriterFactory.CreateJsonReader(Encoding.UTF8.GetBytes(json), XmlDictionaryReaderQuotas.Max))
+                    array = XDocument.Load(reader, LoadOptions.PreserveWhitespace).Root;
+            }
+            catch (XmlException ex)
+            {
+                throw new InvalidDataException("JSON 格式错误，请检查引号、逗号和方括号。", ex);
+            }
+
+            if (array == null || (string)array.Attribute("type") != "array" || !array.HasElements)
+                throw new InvalidDataException("请输入至少包含一组 key 和 value 的 JSON 数组。");
+
+            var result = rows.Select(row => row.Copy()).ToList();
+            var bySource = result.ToLookup(row => (row.Source ?? "").Trim(), StringComparer.Ordinal);
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var item in array.Elements())
+            {
+                string location = "JSON 第 " + (seen.Count + 1) + " 项";
+                if ((string)item.Attribute("type") != "object")
+                    throw new InvalidDataException(location + "需要包含 key 和 value。");
+                string key = JsonCode(item, "key", location);
+                string value = JsonCode(item, "value", location);
+                if (!seen.Add(key))
+                    throw new InvalidDataException(location + "的原编号重复：" + key);
+                var matches = bySource[key].ToList();
+                if (matches.Count == 0)
+                    throw new InvalidDataException(location + "的原编号在当前表格中不存在：" + key);
+                if (matches.Count > 1)
+                    throw new InvalidDataException("当前表格中存在多个原编号 " + key + "，请先核对后再填充。");
+                matches[0].Target = value;
+            }
+            matched = seen.Count;
+            return result;
+        }
+
+        private static string JsonCode(XElement item, string property, string location)
+        {
+            var fields = item.Elements(property).ToList();
+            if (fields.Count != 1 || (string)fields[0].Attribute("type") != "string")
+                throw new InvalidDataException(location + "需要一个字符串属性 " + property + "。");
+            return Code(fields[0].Value, 100, location + "的 " + property);
+        }
+
         public static void ValidateScope(string company, string ledger)
         {
             Code(company, 17, "公司编码");
