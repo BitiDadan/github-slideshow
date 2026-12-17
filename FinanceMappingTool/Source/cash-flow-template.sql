@@ -65,15 +65,10 @@ END;
 
 --主账簿
 IF EXISTS (SELECT 1 FROM [dbo].[VoucherAbstractRelation] WITH (UPDLOCK,HOLDLOCK) WHERE [OverseasType]={{PRIMARY_TYPE}})
-    SET @abstractSkipped += 3;
+    SET @abstractSkipped += {{ABSTRACT_COUNT}};
 ELSE
 BEGIN
-    INSERT INTO dbo.VoucherAbstractRelation(OriginalAuxiliary, TranslateAuxiliary, OverseasType, LanguageType, Memo, CreateDate, IsDeleted) VALUES('收运费',N'collect freight charges',{{PRIMARY_TYPE}},{{CURRENCY}},'',getdate(),0)
-    SET @abstractInserted += @@ROWCOUNT;
-    INSERT INTO dbo.VoucherAbstractRelation(OriginalAuxiliary, TranslateAuxiliary, OverseasType, LanguageType, Memo, CreateDate, IsDeleted) VALUES('付运费',N'pay freight',{{PRIMARY_TYPE}},{{CURRENCY}},'',getdate(),0)
-    SET @abstractInserted += @@ROWCOUNT;
-    INSERT INTO dbo.VoucherAbstractRelation(OriginalAuxiliary, TranslateAuxiliary, OverseasType, LanguageType, Memo, CreateDate, IsDeleted) VALUES('预收运费',N'receive in advance',{{PRIMARY_TYPE}},{{CURRENCY}},'',getdate(),0)
-    SET @abstractInserted += @@ROWCOUNT;
+{{ABSTRACT_INSERTS}}
 END;
 
 --副账簿 默认CNY 不需要配置

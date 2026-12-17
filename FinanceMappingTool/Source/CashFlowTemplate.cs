@@ -19,7 +19,16 @@ namespace FinanceMappingTool
             }
             return hasLetter ? value + " " : value;
         }
-        public static string Render(string primaryType, string secondaryType, string currency, string database, string companyCode = "", IEnumerable<CashFlowRule> cashFlowRules = null)
+        private static string RenderAbstracts(IEnumerable<AbstractRule> rows, string table, string type, string currency)
+        {
+            return string.Join(Environment.NewLine, rows.Select(row =>
+                "    INSERT INTO " + table + "(OriginalAuxiliary, TranslateAuxiliary, OverseasType, LanguageType, Memo, CreateDate, IsDeleted) VALUES(N" +
+                Literal(row.Original) + ",N" + Literal(AddEnglishSeparator(row.Translation)) + "," +
+                Literal(type) + "," + Literal(currency) + ",'',getdate(),0);" + Environment.NewLine +
+                "    SET @abstractInserted += @@ROWCOUNT;"));
+        }
+
+        public static string Render(string primaryType, string secondaryType, string currency, string database, string companyCode = "", IEnumerable<CashFlowRule> cashFlowRules = null, IEnumerable<AbstractRule> abstractRules = null)
         {
             if (CompanyExportOptions.ComposeSecondaryMappingType(primaryType) != secondaryType)
                 throw new InvalidDataException("现金流副账簿类型必须为主账簿类型追加02。");
@@ -30,14 +39,15 @@ namespace FinanceMappingTool
                 if (stream == null) throw new InvalidDataException("未找到内置现金流SQL模板，请重新编译完整工程。");
                 using (var reader = new StreamReader(stream))
                 {
+                    var abstracts = AbstractRules.ForExport(abstractRules);
+                    string abstractTable = MappingEngine.SqlTable(database, "VoucherAbstractRelation");
                     var values = new Dictionary<string,string> { {"{{PRIMARY_TYPE}}",Literal(primaryType)},
-                        {"{{SECONDARY_TYPE}}",Literal(secondaryType)},{"{{CURRENCY}}",Literal(currency)},
+                        {"{{SECONDARY_TYPE}}",Literal(secondaryType)},
                         {"{{AUXILIARY_TABLE}}",MappingEngine.SqlTable(database, "VoucherAuxiliaryRelation")},
-                        {"{{ABSTRACT_TABLE}}",MappingEngine.SqlTable(database, "VoucherAbstractRelation")} };
-                    // Only format the second string literal (TranslateAuxiliary) of abstract INSERTs.
-                    string template = Regex.Replace(reader.ReadToEnd(),
-                        @"(INSERT INTO dbo\.VoucherAbstractRelation\([^\r\n]*?\)\s*VALUES\s*\(\s*N?'(?:''|[^'])*'\s*,\s*N?')((?:''|[^'])*)(')",
-                        m => m.Groups[1].Value + AddEnglishSeparator(m.Groups[2].Value) + m.Groups[3].Value);
+                        {"{{ABSTRACT_TABLE}}",abstractTable},
+                        {"{{ABSTRACT_COUNT}}",abstracts.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)},
+                        {"{{ABSTRACT_INSERTS}}",RenderAbstracts(abstracts, abstractTable, primaryType, currency)} };
+                    string template = reader.ReadToEnd();
                     // Replace only the 0007 JSON for the configured company and ledger, before substituting user text.
                     var selected = manual.Where(r => r.CompanyCode == companyCode).ToDictionary(r => r.AccountType);
                     if (selected.Count > 0)
@@ -58,10 +68,9 @@ namespace FinanceMappingTool
                     }
                     // Qualify fixed template reads and writes before inserting any user-provided values.
                     template = template.Replace("INSERT INTO dbo.VoucherAuxiliaryRelation", "INSERT INTO {{AUXILIARY_TABLE}}")
-                        .Replace("INSERT INTO dbo.VoucherAbstractRelation", "INSERT INTO {{ABSTRACT_TABLE}}")
                         .Replace("[dbo].[VoucherAuxiliaryRelation]", "{{AUXILIARY_TABLE}}")
                         .Replace("[dbo].[VoucherAbstractRelation]", "{{ABSTRACT_TABLE}}");
-                    return Regex.Replace(template, @"\{\{(?:PRIMARY_TYPE|SECONDARY_TYPE|CURRENCY|AUXILIARY_TABLE|ABSTRACT_TABLE|PRIMARY_CASH_JSON|SECONDARY_CASH_JSON)\}\}", m => values[m.Value]);
+                    return Regex.Replace(template, @"\{\{(?:PRIMARY_TYPE|SECONDARY_TYPE|AUXILIARY_TABLE|ABSTRACT_TABLE|ABSTRACT_COUNT|ABSTRACT_INSERTS|PRIMARY_CASH_JSON|SECONDARY_CASH_JSON)\}\}", m => values[m.Value]);
                 }
             }
         }

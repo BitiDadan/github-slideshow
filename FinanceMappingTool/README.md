@@ -1,16 +1,18 @@
-# 财务科目对照导入工具 v1.9.0
+# 财务科目对照导入工具 v1.10.0
 
 C# / WinForms / .NET Framework 4.8。读取 Excel 科目对照表，预览后生成 SQL Server 2014 兼容的导入脚本，或导出一个含两个工作表的 Excel 文件。不需要安装 Office、Python 或数据库客户端组件，程序不连接数据库。
 
 本资料汇总当前版本已确定的固定条件。下文“存在则跳过”等数据库判断发生在执行生成的 SQL 时，不是导出时查询数据库。
 
+本版新增【设置摘要】。默认使用三条英文译名，手动修改和新增的行按完整公司编码保存，仅用于主账簿。详见 R09。
+
 ## 下载、运行和编译
 
-- 下载：打开 `Downloads/FinanceMappingTool-v1.9.0.zip`，点击 GitHub 的 **Download raw file**，完整解压后运行 `Program/FinanceMappingTool.exe`。
+- 下载：打开 `Downloads/FinanceMappingTool-v1.10.0.zip`，点击 GitHub 的 **Download raw file**，完整解压后运行 `Program/FinanceMappingTool.exe`。
 - 运行环境：Windows、.NET Framework 4.8。
 - VS 2022：安装“.NET 桌面开发”工作负载及 .NET Framework 4.8 开发包，打开 `Source/FinanceMappingTool.sln`，还原 NuGet 后生成。
 - 本机测试可使用 `Source/bin/Debug/net48`；正式部署建议使用 `Source/bin/Release/net48`。
-- 部署时复制完整输出目录，保留 DLL、配置文件、`mapping-rules.xml` 及已保存的 `subject-rules.xml`、`cash-flow-rules.xml`，不要只复制 EXE。
+- 部署时复制完整输出目录，保留 DLL、配置文件、`mapping-rules.xml` 及已保存的 `subject-rules.xml`、`cash-flow-rules.xml`、`abstract-rules.xml`，不要只复制 EXE。
 
 ## 使用步骤与默认值
 
@@ -62,7 +64,7 @@ C# / WinForms / .NET Framework 4.8。读取 Excel 科目对照表，预览后生
 | R06 | 按公司、账簿配置科目关系 | 公司编码完全匹配、仅SQL | 【设置科目特例】维护，预置090102的两条关系 |
 | R07 | 凭证类型A～H、01 | 主、副账簿SQL | 固定列表 |
 | R08 | 辅助核算及主、副账簿现金流JSON | 主、副账簿SQL | 内置模板；【手动设置现金流】可按公司、账簿覆盖0007 |
-| R09 | 凭证摘要及英文末尾空格 | 仅主账簿SQL | 内置模板及英文判断 |
+| R09 | 凭证摘要及英文末尾空格 | 仅主账簿SQL | 【设置摘要】及英文判断 |
 | R10 | 已存在数据处理、事务和执行统计 | 生成的SQL | 按表分别判断 |
 | R11 | Excel异常检查与参照文件 | 导出Excel时 | 固定文件、sheet和检查条件 |
 
@@ -268,7 +270,15 @@ C# / WinForms / .NET Framework 4.8。读取 Excel 科目对照表，预览后生
 
 ### R09 凭证摘要与英文空格
 
-仅主账簿生成3条 `VoucherAbstractRelation`：
+在主界面填写【公司编码】、【映射类型】和【币制】，点击【设置摘要】。摘要只用于主账簿的 `VoucherAbstractRelation`。
+
+- 【摘要名称】对应 `OriginalAuxiliary`。前三行名称固定，可点【新增行】填写其他名称。选中自定义行可点【删除选中行】。
+- 【转换名称】对应 `TranslateAuxiliary`，所有行均可编辑。两项名称都要填写，同一公司的摘要名称不能重复。
+- 【类型】只读，取主界面的【最终映射类型】。点击【保存】后，修改和新增的行按完整公司编码记录，保留前导零。即使最终映射类型相同，各公司也独立配置。同一公司切换币制后沿用已保存的名称，导出时按当前界面更新类型和币制。点击【取消】放弃本次编辑。
+- 例如，主界面的映射类型为 `KDVoucher`，币制为 `IDR`，将“收运费”的转换名称改为 `Menerima ongkos kirim`。导出时该行使用 `KDVoucherIDR` 和 `IDR`。
+- SQL 执行时，如果表中已有该类型的任意摘要，整组跳过，包括本次新增的行。保存配置不会更新数据库已有记录。
+
+未修改摘要的公司或未填写公司编码时，导出以下三条默认英文摘要。删除所有自定义行并将三项译名改回默认值后保存，即可清除当前公司的自定义配置。
 
 | OriginalAuxiliary | 生成的TranslateAuxiliary |
 | --- | --- |
@@ -296,7 +306,7 @@ SQL固定按以下顺序输出，所有区块在同一事务内提交或回滚�
 | `BaseCurrencyDefine` | 同CompanyCode，不增加其他条件 | 直接跳过，不更新原币制 |
 | `VoucherTypeRelation` | 同OverseasType，不增加CompanyCode、IsDeleted或单项编码条件 | 整组跳过该账簿9条 |
 | `VoucherAuxiliaryRelation` | 同OverseasType，不增加其他筛选条件 | 整组跳过该账簿9条辅助核算/现金流 |
-| `VoucherAbstractRelation` | 同OverseasType，不增加其他筛选条件 | 跳过主账簿3条摘要 |
+| `VoucherAbstractRelation` | 同OverseasType，不增加其他筛选条件 | 跳过主账簿该类型的所有配置行 |
 | `VoucherFeeRelation` | 同OverseasType、同FeeNo且IsDeleted=0 | 内容相同跳过；多条有效记录或内容冲突则报错回滚 |
 
 凭证类型、辅助核算/现金流、摘要，只要各自表中存在任意一条同类型记录，就跳过该组，不补齐缺少项、不修改已有内容。主、副账簿分别判断，各表互不影响，跳过不会中断后续区块。这里的判断不排除软删除行；公司及科目关系则只检查有效行。
@@ -310,7 +320,7 @@ SQL固定按以下顺序输出，所有区块在同一事务内提交或回滚�
 | 本次新增条数、已存在跳过条数、本次数据条数 | 普通Excel科目统计，不含由特例接管的行 |
 | 凭证类型新增条数、凭证类型跳过条数 | 两套凭证类型统计 |
 | 现金流新增条数、现金流跳过条数 | 两套辅助核算/现金流统计 |
-| 凭证摘要新增条数、凭证摘要跳过条数 | 主账簿3条摘要统计 |
+| 凭证摘要新增条数、凭证摘要跳过条数 | 按主账簿配置行数统计，默认3条 |
 | 公司关系新增条数 | 公司编码非空时反馈，最多新增两条 |
 | 科目特例新增条数、科目特例跳过条数、科目特例总条数 | 仅有匹配科目特例时反馈，独立于普通科目统计 |
 | 全部科目数据条数 | 有特例时反馈，普通科目总数与特例总数之和 |
@@ -338,6 +348,7 @@ SQL固定按以下顺序输出，所有区块在同一事务内提交或回滚�
 | 客户/供应商通用特例 | 程序EXE目录的 `mapping-rules.xml`，不随公司或Excel目录改变 |
 | 公司科目特例 | 程序EXE目录的 `subject-rules.xml`，按公司保存，不随源Excel改变 |
 | 手动现金流 | 程序EXE目录的 `cash-flow-rules.xml`，按公司及账簿保存，不随源Excel改变 |
+| 凭证摘要 | 程序EXE目录的 `abstract-rules.xml`，按完整公司编码保存主账簿摘要 |
 | 异常检查参照 | 所选源Excel同目录的 `当前主数据.xlsx`，sheet固定为 `Main` |
 
 `Main`首个非空行为表头，必须包含 `FeeNo`、`CustomerType`，按名称读取，列顺序不限，列名忽略首尾空格及大小写。CustomerType只允许1、2或空值，编码按文本/显示格式读取。
