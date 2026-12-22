@@ -20,6 +20,7 @@ namespace FinanceMappingTool
         private readonly TextBox companyCode = new TextBox { Width = 130, MaxLength = 4096 };
         private readonly TextBox companyName = new TextBox { Width = 340, MaxLength = 400 };
         private readonly TextBox currency = new TextBox { Text = "VND", Width = 80, MaxLength = 50 };
+        private readonly CheckBox sameLedgerCodes = new CheckBox { Text = "主副一致", AutoSize = true, Margin = new Padding(8, 6, 3, 0) };
         private readonly CheckBox removeAccountLeadingZeros = new CheckBox { Text = "账套编码去除前导零", Checked = true, AutoSize = true, Margin = new Padding(8, 6, 3, 0) };
         private readonly TextBox finalType = new TextBox { Text = "KDVoucherVND", ReadOnly = true, TabStop = false, Width = 220 };
         private readonly Button load = new Button { Text = "选择并读取 Excel", AutoSize = true };
@@ -49,7 +50,7 @@ namespace FinanceMappingTool
 
         public MainForm()
         {
-            Text = "财务科目对照导入工具 v1.10.0";
+            Text = "财务科目对照导入工具 v1.11.0";
             Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             Font = new Font("Microsoft YaHei UI", 9F);
             StartPosition = FormStartPosition.CenterScreen;
@@ -65,9 +66,10 @@ namespace FinanceMappingTool
             panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 165));
             var files = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true };
             files.Controls.Add(load); files.Controls.Add(path);
-            var companies = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = false, AutoScroll = true };
+            var companies = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true };
             AddLabel(companies, "公司编码"); companies.Controls.Add(companyCode);
             AddLabel(companies, "公司名称"); companies.Controls.Add(companyName);
+            companies.Controls.Add(sameLedgerCodes);
             AddLabel(companies, "币制"); companies.Controls.Add(currency);
             companies.Controls.Add(removeAccountLeadingZeros);
             var options = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true };
@@ -81,7 +83,7 @@ namespace FinanceMappingTool
             previewPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             previewPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             previewPanel.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(1080, 0), Text =
-                "可双击修改映射和属性；切换映射类型或重新读取会重置手工修改。CustomerType：资产/损益/权益=1，其余=2，指定国内编码特例优先；不执行原脚本 UPDATE。\r\n预览及Excel为主账簿；SQL同时生成副账簿，副账簿映射类型追加02，海外科目编码使用国内科目编码；海外名称保留预览值。基础类型为KDVoucher02时仍应用原有02转换。" }, 0, 0);
+                "可双击修改映射和属性；切换映射类型或重新读取会重置手工修改。CustomerType：资产/损益/权益=1，其余=2，指定国内编码特例优先；不执行原脚本 UPDATE。\r\n预览及Excel为主账簿；副账簿类型追加02。副账簿海外编码默认用国内编码。勾选【主副一致】后，两套账簿沿用预览海外编码，当前公司不应用科目特例。基础类型为KDVoucher02时仍应用原有02转换。" }, 0, 0);
             previewPanel.Controls.Add(grid, 0, 1);
             panel.Controls.Add(files, 0, 0); panel.Controls.Add(companies, 0, 1); panel.Controls.Add(options, 0, 2); panel.Controls.Add(previewPanel, 0, 3);
             panel.Controls.Add(status, 0, 4); panel.Controls.Add(log, 0, 5);
@@ -106,6 +108,7 @@ namespace FinanceMappingTool
             type.TextChanged += changed; currency.TextChanged += changed;
             EventHandler leave = (s, e) => { if (source != null && !string.IsNullOrWhiteSpace(type.Text) && !string.IsNullOrWhiteSpace(currency.Text)) TryAction(ApplyMappingInputs); };
             type.Leave += leave; currency.Leave += leave;
+            companyCode.TextChanged += (s, e) => sameLedgerCodes.Checked = false;
             companyCode.Leave += (s, e) => ParseCompanyInput();
             companyCode.KeyDown += (s, e) =>
             {
@@ -264,7 +267,7 @@ namespace FinanceMappingTool
                 dialog.Icon = Icon;
                 if (dialog.ShowDialog(this) != DialogResult.OK) return;
                 int matching = dialog.Rules.Count(r => r.CompanyCode == companyCode.Text.Trim());
-                status.Text = "已保存科目特例 " + dialog.Rules.Count + " 条，当前公司匹配 " + matching + " 条；仅在导出SQL时应用。";
+                status.Text = "已保存科目特例 " + dialog.Rules.Count + " 条，当前公司匹配 " + matching + " 条。" + (sameLedgerCodes.Checked ? "已勾选主副一致，本次导出不应用科目特例。" : "仅在导出SQL时应用。");
             }
         }
         private void EditCashFlowRules()
@@ -303,8 +306,8 @@ namespace FinanceMappingTool
             ParseCompanyInput();
             CommitPreview();
             var rows = preview.ToList();
-            var company = new CompanyExportOptions(type.Text, companyCode.Text, companyName.Text, currency.Text, removeAccountLeadingZeros.Checked);
-            var subjectRules = CompanySubjectRules.Load(subjectRuleFile);
+            var company = new CompanyExportOptions(type.Text, companyCode.Text, companyName.Text, currency.Text, removeAccountLeadingZeros.Checked, sameLedgerCodes.Checked);
+            var subjectRules = CompanySubjectRules.LoadForExport(subjectRuleFile, company);
             var plan = CompanySubjectRules.Prepare(rows, company, customerTypeRules, subjectRules);
             var cashFlowRules = CashFlowRules.Load(cashFlowRuleFile);
             var abstractRules = AbstractRules.Load(abstractRuleFile, company);
@@ -316,7 +319,10 @@ namespace FinanceMappingTool
                 File.WriteAllText(dialog.FileName, sql, new UTF8Encoding(true));
                 int sqlRowCount = plan.TotalCount;
                 status.Text = "已导出主、副账簿共 " + sqlRowCount + " 条科目映射（普通 " + plan.ExcelRows.Count + "，特例 " + plan.SubjectRows.Count + "）：" + dialog.FileName;
-                MessageBox.Show(this, "SQL 已保存。主账簿映射类型为“" + company.OverseasType + "”，副账簿为“" + company.SecondaryOverseasType + "”。两套凭证类型和科目数据已生成，匹配的科目特例将在普通科目之后单独处理及统计。" + (company.HasCompany ? "已包含两条凭证公司关系。" : "公司编码为空，已跳过凭证公司关系。") + "\r\n请在SSMS中确认目标数据库后执行。本次未执行数据库写入。", "导出完成");
+                MessageBox.Show(this, "SQL 已保存。主账簿映射类型为“" + company.OverseasType + "”，副账簿为“" + company.SecondaryOverseasType + "”。" +
+                    (company.SameLedgerCodes ? "已按主副一致生成，当前公司未应用科目特例。" :
+                        "两套凭证类型和科目数据已生成，匹配的科目特例将在普通科目之后单独处理及统计。") +
+                    (company.HasCompany ? "已包含两条凭证公司关系。" : "公司编码为空，已跳过凭证公司关系。") + "\r\n请在SSMS中确认目标数据库后执行。本次未执行数据库写入。", "导出完成");
             }
         }
         private void CommitPreview()
@@ -341,7 +347,7 @@ namespace FinanceMappingTool
             load.Enabled = !busy; grid.Enabled = !busy; type.ReadOnly = busy;
             sheet.ReadOnly = busy; header.Enabled = !busy; database.ReadOnly = busy;
             companyCode.ReadOnly = companyName.ReadOnly = currency.ReadOnly = busy;
-            removeAccountLeadingZeros.Enabled = !busy;
+            removeAccountLeadingZeros.Enabled = sameLedgerCodes.Enabled = !busy;
             setExceptions.Enabled = setSubjectExceptions.Enabled = setCashFlow.Enabled = setAbstract.Enabled = !busy;
             export.Enabled = exportExcel.Enabled = !busy && preview != null && !string.IsNullOrWhiteSpace(type.Text) && !string.IsNullOrWhiteSpace(currency.Text);
             UseWaitCursor = busy;

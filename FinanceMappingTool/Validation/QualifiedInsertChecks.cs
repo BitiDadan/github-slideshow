@@ -32,7 +32,7 @@ static class QualifiedInsertChecks
             var company = new CompanyExportOptions("Demo", companyCode, "Company", "AUD");
             var row = new MappingRow { ExcelRow=2, FeeNo="1001", FeeName=payload, FeeNoOverseas="1111", FeeNameOverseas="Cash",
                 OverseasType=company.OverseasType, CustomerType="1", CreditDebitType="", Memo=payload };
-            string sql = MappingEngine.Sql(new List<MappingRow> { row }, database, company);
+            string sql = MappingEngine.Sql(new List<MappingRow> { row }, database, company, subjectRules: CompanySubjectChecks.SamplePair);
             IList<ParseError> errors;var tree = new TSql120Parser(true).Parse(new StringReader(sql), out errors);
             Check(errors.Count == 0, "qualified INSERT SQL2014 syntax: " + database + "/" + companyCode);
             var visitor = new Inserts();tree.Accept(visitor);

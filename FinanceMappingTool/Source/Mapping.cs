@@ -175,14 +175,20 @@ namespace FinanceMappingTool
             return rows;
         }
 
-        public static List<MappingRow> ForLedgers(IList<MappingRow> primaryRows, string primaryType, IReadOnlyDictionary<string, string> customerRules = null)
+        public static List<MappingRow> ForLedgers(IList<MappingRow> primaryRows, string primaryType, IReadOnlyDictionary<string, string> customerRules = null, bool sameLedgerCodes = false)
         {
             Validate(primaryRows);
             string secondary = CompanyExportOptions.ComposeSecondaryMappingType(primaryType);
             if (primaryRows.Any(r => r.OverseasType != primaryType))
                 throw new InvalidDataException("主账簿预览的映射类型与UI最终映射类型不一致，请刷新预览后重试。");
             var result = primaryRows.Select(r => r.Copy()).ToList();
-            result.AddRange(primaryRows.Select(r => { var copy = r.Copy(); copy.OverseasType = secondary; copy.FeeNoOverseas = copy.FeeNo; return copy; }));
+            foreach (var row in primaryRows)
+            {
+                var copy = row.Copy();
+                copy.OverseasType = secondary;
+                if (!sameLedgerCodes) copy.FeeNoOverseas = copy.FeeNo;
+                result.Add(copy);
+            }
             ApplyCustomerTypeExceptions(result, customerRules);
             Validate(result); return result;
         }
@@ -232,8 +238,10 @@ namespace FinanceMappingTool
             if (string.IsNullOrWhiteSpace(database) || database.Length > 128 || database.Any(char.IsControl))
                 throw new InvalidDataException("请填写有效的目标数据库名称（最多128字符）。");
             var s = new StringBuilder();
-            s.AppendLine("-- 财务科目映射导入 v1.10.0；仅 INSERT。");
-            s.AppendLine("-- 普通科目与科目特例分批读取目标映射；相同内容跳过，冲突或重复则回滚。默认锁等待10秒；已有有限会话超时则沿用。");
+            s.AppendLine("-- 财务科目映射导入 v1.11.0；仅 INSERT。");
+            if (company != null && company.SameLedgerCodes)
+                s.AppendLine("-- 主副一致：两套账簿均使用当前预览的海外科目编码。");
+            s.AppendLine("-- 相同内容跳过，冲突或重复则回滚。默认锁等待10秒；已有有限会话超时则沿用。");
             s.AppendLine("-- 手动取消后，请在原窗口检查 SELECT @@SPID, @@TRANCOUNT, XACT_STATE(); 注意客户端取消不一定进入 CATCH。");
             s.AppendLine("USE [" + database.Replace("]", "]]") + "];\r\nGO\r\nSET NOCOUNT ON;");
             s.AppendLine("IF @@TRANCOUNT <> 0\r\n    THROW 50003, N'当前窗口存在未结束事务。请先确认并提交或回滚原事务，再执行导入。', 1;");

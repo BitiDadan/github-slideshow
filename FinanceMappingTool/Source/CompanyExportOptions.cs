@@ -12,6 +12,7 @@ namespace FinanceMappingTool
         public string CompanyName { get; }
         public string Currency { get; }
         public bool RemoveAccountLeadingZeros { get; }
+        public bool SameLedgerCodes { get; }
         public const string SecondaryCurrency = "CNY";
         public bool HasCompany => CompanyCode.Length > 0;
         public string OverseasType => ComposeMappingType(BaseMappingType, Currency);
@@ -26,8 +27,8 @@ namespace FinanceMappingTool
         }
         public IReadOnlyList<string> AccountTypes => new[] { AccountCompanyCode + "@01", AccountCompanyCode + "@02" };
         public string Memo => "[" + CompanyCode + "]" + CompanyName;
-        public CompanyExportOptions(string mappingType, string code, string name, string currency, bool removeAccountLeadingZeros = true)
-        { BaseMappingType = (mappingType ?? "").Trim(); CompanyCode = (code ?? "").Trim(); CompanyName = (name ?? "").Trim(); Currency = (currency ?? "").Trim(); RemoveAccountLeadingZeros = removeAccountLeadingZeros; }
+        public CompanyExportOptions(string mappingType, string code, string name, string currency, bool removeAccountLeadingZeros = true, bool sameLedgerCodes = false)
+        { BaseMappingType = (mappingType ?? "").Trim(); CompanyCode = (code ?? "").Trim(); CompanyName = (name ?? "").Trim(); Currency = (currency ?? "").Trim(); RemoveAccountLeadingZeros = removeAccountLeadingZeros; SameLedgerCodes = sameLedgerCodes; }
         internal static bool TryParseCompanyText(string input, out string code, out string name)
         {
             code = name = "";

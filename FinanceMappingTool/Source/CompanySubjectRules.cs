@@ -26,10 +26,14 @@ namespace FinanceMappingTool
     }
     public static class CompanySubjectRules
     {
-        public static List<SubjectRule> Defaults => new List<SubjectRule> {
-            new SubjectRule { CompanyCode="090102", AccountType="@01", FeeNo="22211201", FeeName="应交增值税", FeeNoOverseas="21060101", FeeNameOverseas="GST-input", CustomerType="2" },
-            new SubjectRule { CompanyCode="090102", AccountType="@02", FeeNo="22211201", FeeName="应交增值税", FeeNoOverseas="2221010101", FeeNameOverseas="成本进项", CustomerType="2" }
-        };
+        // Only used to migrate unversioned XML that included the retired built-in rows.
+        private static bool IsRetiredPreset(SubjectRule rule)
+        {
+            if (rule.CompanyCode != "090102" || rule.FeeNo != "22211201" ||
+                rule.FeeName != "应交增值税" || rule.CustomerType != "2") return false;
+            return (rule.AccountType == "@01" && rule.FeeNoOverseas == "21060101" && rule.FeeNameOverseas == "GST-input") ||
+                   (rule.AccountType == "@02" && rule.FeeNoOverseas == "2221010101" && rule.FeeNameOverseas == "成本进项");
+        }
         public static List<SubjectRule> Validate(IEnumerable<SubjectRule> rules)
         {
             var result = new List<SubjectRule>();
@@ -64,7 +68,7 @@ namespace FinanceMappingTool
         }
         public static List<SubjectRule> Load(string file)
         {
-            if (!File.Exists(file)) return Defaults;
+            if (!File.Exists(file)) return new List<SubjectRule>();
             var root = XDocument.Load(file).Root;
             if (root == null || root.Name != "SubjectRules" || root.Elements().Any(e => e.Name != "Company"))
                 throw new InvalidDataException("科目特例文件根节点必须为SubjectRules，且只包含Company节点。");
@@ -80,12 +84,19 @@ namespace FinanceMappingTool
                     FeeName=(string)e.Attribute("feeName"), FeeNoOverseas=(string)e.Attribute("overseas"),
                     FeeNameOverseas=(string)e.Attribute("overseasName"), CustomerType=(string)e.Attribute("customerType") }));
             }
-            return Validate(result);
+            var rules = Validate(result);
+            if (root.Attribute("version") == null) rules.RemoveAll(IsRetiredPreset);
+            return rules;
         }
+        public static List<SubjectRule> LoadForExport(string file, CompanyExportOptions company)
+        {
+            return company.SameLedgerCodes ? new List<SubjectRule>() : Load(file);
+        }
+
         public static void Save(string file, IEnumerable<SubjectRule> rules)
         {
             var values = Validate(rules);
-            var doc = new XDocument(new XElement("SubjectRules", values.GroupBy(r => r.CompanyCode, StringComparer.Ordinal)
+            var doc = new XDocument(new XElement("SubjectRules", new XAttribute("version", "2"), values.GroupBy(r => r.CompanyCode, StringComparer.Ordinal)
                 .Select(g => new XElement("Company", new XAttribute("code", g.Key), g.Select(r => new XElement("Rule",
                     new XAttribute("accountType", r.AccountType), new XAttribute("feeNo", r.FeeNo), new XAttribute("feeName", r.FeeName),
                     new XAttribute("overseas", r.FeeNoOverseas), new XAttribute("overseasName", r.FeeNameOverseas), new XAttribute("customerType", r.CustomerType)))))));
@@ -100,11 +111,10 @@ namespace FinanceMappingTool
         public static SubjectExportPlan Prepare(IList<MappingRow> source, CompanyExportOptions company,
             IReadOnlyDictionary<string, string> customerRules = null, IEnumerable<SubjectRule> subjectRules = null)
         {
-            var config = Validate(subjectRules ?? Defaults);
             if (company != null) company.Validate();
             var plan = new SubjectExportPlan();
-            if (company != null && company.HasCompany)
-                plan.SubjectRows.AddRange(config.Where(r => r.CompanyCode == company.CompanyCode).Select(r => new MappingRow {
+            if (company != null && company.HasCompany && !company.SameLedgerCodes && subjectRules != null)
+                plan.SubjectRows.AddRange(Validate(subjectRules).Where(r => r.CompanyCode == company.CompanyCode).Select(r => new MappingRow {
                     ExcelRow=0, FeeNo=r.FeeNo, FeeName=r.FeeName, FeeNoOverseas=r.FeeNoOverseas, FeeNameOverseas=r.FeeNameOverseas,
                     OverseasType=r.AccountType == "@01" ? company.OverseasType : company.SecondaryOverseasType,
                     CustomerType=r.CustomerType, DefaultCustomerType=r.CustomerType, CreditDebitType="", Memo="" }));
@@ -113,7 +123,7 @@ namespace FinanceMappingTool
             if (rows.Count > 0)
             {
                 MappingEngine.Validate(rows);
-                if (company != null) rows = MappingEngine.ForLedgers(rows, company.OverseasType, customerRules);
+                if (company != null) rows = MappingEngine.ForLedgers(rows, company.OverseasType, customerRules, company.SameLedgerCodes);
                 plan.ExcelRows.AddRange(rows.Where(r => !plan.SubjectRows.Any(s =>
                     string.Equals(s.FeeNo, r.FeeNo, StringComparison.OrdinalIgnoreCase) && s.OverseasType == r.OverseasType)));
             }
