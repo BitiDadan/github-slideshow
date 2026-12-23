@@ -36,7 +36,7 @@ namespace FinanceMappingTool
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize)); layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(1000, 0), Text =
-                "按公司编码、账簿及国内科目编码保存关系，编码按文本保留前导零。仅当前公司完全匹配的特例写入SQL，Excel未包含也会生成。\r\n特例放在普通科目之后单独处理并统计；相同账簿/国内编码由特例接管。配置名称和客商值优先，收付属性固定NULL、备注为空。" }, 0, 0);
+                "按公司编码、账簿及国内科目编码保存关系，编码按文本保留前导零。仅当前公司完全匹配的特例写入SQL，Excel未包含也会生成。\r\n特例放在普通科目之后单独处理并统计；相同账簿/国内编码由特例接管。配置名称和客商值优先，收付属性仅660303为4，其余为NULL，备注为空。" }, 0, 0);
             var first = Row(); Add(first, "公司编码", company); Add(first, "主/副账簿", ledger); Add(first, "客户/供应商", customer);
             var second = Row(); Add(second, "国内科目编码", feeNo); Add(second, "国内科目名称", feeName);
             var third = Row(); Add(third, "海外科目编码", overseasNo); Add(third, "海外科目名称", overseasName);

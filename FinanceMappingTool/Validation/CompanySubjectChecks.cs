@@ -116,6 +116,11 @@ static class CompanySubjectChecks
         Check(secondaryOnly.Normal.Single()[5]==company.OverseasType && secondaryOnly.Normal.Single()[3]=="EXCEL" && secondaryOnly.Special.Single()[5]==company.SecondaryOverseasType,"secondary-only override leaves main Excel mapping unchanged");
         one[0].FeeNo="112202";var fixedCredit=ReadRows(MappingEngine.Sql(preview,"DemoDB",company,null,one));
         Check(fixedCredit.Special.Single()[8]==null,"configured subject CreditDebitType stays NULL even for ordinary fixed credit code");
+        var fixedRules = SamplePair;
+        foreach (var rule in fixedRules) rule.FeeNo = "660303";
+        var fixedBoth = ReadRows(MappingEngine.Sql(preview,"DemoDB",company,subjectRules:fixedRules));
+        Check(fixedBoth.Special.Count == 2 && fixedBoth.Special.All(r => r[1] == "660303" && r[8] == "4"),
+            "660303 forces 4 for both manually configured ledger rows even without an Excel row");
         var empty=ReadRows(MappingEngine.Sql(preview,"DemoDB",company,null,new SubjectRule[0]));
         Check(empty.Normal.Count==2 && empty.Special.Count==0,"explicit empty settings apply no rules");
         Reject(()=>CompanySubjectRules.Validate(new[]{one[0],one[0]}),"duplicate composite subject key rejected");

@@ -12,9 +12,9 @@ static class CreditDebitTypeChecks
     {
         var expected=new Dictionary<string,string>{
             {"112202","1"},{"1312","1"},{"122101","4"},{"12210403","1"},{"122108","1"},{"112301","2"},
-            {"112302","2"},{"220202","2"},{"3312","2"},{"220301","1"},{"224105","2"},{"224106","2"}};
+            {"112302","2"},{"220202","2"},{"3312","2"},{"220301","1"},{"224105","2"},{"224106","2"},{"660303","4"}};
         var preview=expected.Keys.Select(code=>Row(code,"9")).ToList();
-        preview.Add(Row("999999","3"));preview.Add(Row("999998",""));preview.Add(Row("0112202","3"));
+        preview.Add(Row("999999","3"));preview.Add(Row("999998",""));preview.Add(Row("0112202","3"));preview.Add(Row("0660303","2"));
         string sql=MappingEngine.Sql(preview,"DemoDB",new CompanyExportOptions("Demo","000123","Demo","AUD"));
         IList<ParseError> errors;new TSql120Parser(true).Parse(new StringReader(sql),out errors);
         Check(errors.Count==0,"fixed credit/debit SQL parses as SQL Server 2014");
@@ -31,6 +31,11 @@ static class CreditDebitTypeChecks
             Check(sql.Contains("'"+row.FeeNo+"',N'自定义科目名称','FOREIGN',N'Foreign name','DemoAUD',N'keep',1,"+credit+")") &&
                 sql.Contains("'"+row.FeeNo+"',N'自定义科目名称','"+row.FeeNo+"',N'Foreign name','DemoAUD02',N'keep',1,"+credit+")"),"unlisted code retains its original credit/debit value on both ledgers: "+row.FeeNo);
         }
+        var linked = new CompanyExportOptions("Demo","000123","Demo","AUD",sameLedgerCodes:true);
+        string linkedSql = MappingEngine.Sql(new[] { Row("660303","") }, "DemoDB", linked);
+        Check(new[] {"DemoAUD","DemoAUD02"}.All(type => linkedSql.Contains(
+            "'660303',N'自定义科目名称','FOREIGN',N'Foreign name','" + type + "',N'keep',1,4)")),
+            "660303 replaces blank credit/debit on both ledgers with shared overseas codes");
         Check(preview.Where(r=>expected.ContainsKey(r.FeeNo)).All(r=>r.CreditDebitType=="9") && preview.All(r=>r.FeeName=="自定义科目名称" && r.FeeNoOverseas=="FOREIGN" && r.OverseasType=="DemoAUD"),"SQL export does not mutate preview attributes or replace subject names");
     }
 }

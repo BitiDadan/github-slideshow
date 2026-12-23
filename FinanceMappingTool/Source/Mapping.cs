@@ -61,7 +61,8 @@ namespace FinanceMappingTool
             { "112202", "1" }, { "1312", "1" }, { "122101", "4" },
             { "12210403", "1" }, { "122108", "1" }, { "112301", "2" },
             { "112302", "2" }, { "220202", "2" }, { "3312", "2" },
-            { "220301", "1" }, { "224105", "2" }, { "224106", "2" }
+            { "220301", "1" }, { "224105", "2" }, { "224106", "2" },
+            { "660303", "4" }
         };
         internal static string Cell(IXLWorksheet sheet, int row, int col, bool isCode = false)
         {
@@ -238,7 +239,7 @@ namespace FinanceMappingTool
             if (string.IsNullOrWhiteSpace(database) || database.Length > 128 || database.Any(char.IsControl))
                 throw new InvalidDataException("请填写有效的目标数据库名称（最多128字符）。");
             var s = new StringBuilder();
-            s.AppendLine("-- 财务科目映射导入 v1.11.0；仅 INSERT。");
+            s.AppendLine("-- 财务科目映射导入 v1.11.1；仅 INSERT。");
             if (company != null && company.SameLedgerCodes)
                 s.AppendLine("-- 主副一致：两套账簿均使用当前预览的海外科目编码。");
             s.AppendLine("-- 相同内容跳过，冲突或重复则回滚。默认锁等待10秒；已有有限会话超时则沿用。");
@@ -284,8 +285,8 @@ namespace FinanceMappingTool
             string expected = special ? "@subjectExpected" : "@expected", inserted = special ? "@subjectInserted" : "@inserted";
             string label = special ? "科目特例" : "科目";
             s.AppendLine("    -- 第一部分：本次待导入数据（仅暂存，不写入业务表）。");
-            if (!special) s.AppendLine("    -- CreditDebitType：指定12个国内科目编码使用固定收付属性，其他科目保留预览值。");
-            else s.AppendLine("    -- 科目特例独立处理；配置字段优先于Excel；CreditDebitType=NULL，备注为空；ExcelRow=0表示配置记录。");
+            if (!special) s.AppendLine("    -- CreditDebitType：指定" + SqlCreditDebitTypes.Count + "个国内科目编码使用固定收付属性，其他科目保留预览值。");
+            else s.AppendLine("    -- 科目特例独立处理；配置字段优先于Excel；国内科目660303的CreditDebitType为4，其他特例为NULL，备注为空；ExcelRow=0表示配置记录。");
             s.AppendLine("    DECLARE " + import + " TABLE ([ExcelRow] int," + definition + ", PRIMARY KEY ([OverseasType],[FeeNo]));");
             // SQL Server limits a direct INSERT VALUES constructor to 1000 rows.
             for (int offset = 0; offset < rows.Count; offset += 1000)
@@ -296,7 +297,9 @@ namespace FinanceMappingTool
                 {
                     var r = rows[i];
                     string creditDebitType = r.CreditDebitType;
-                    if (!special) { string fixedValue; if (SqlCreditDebitTypes.TryGetValue(r.FeeNo, out fixedValue)) creditDebitType = fixedValue; }
+                    // 660303 also applies to manually configured subject rows.
+                    if ((!special || r.FeeNo == "660303") && SqlCreditDebitTypes.TryGetValue(r.FeeNo, out string fixedValue))
+                        creditDebitType = fixedValue;
                     var values = new[] { r.ExcelRow.ToString(CultureInfo.InvariantCulture), Q(r.FeeNo, false), Q(r.FeeName),
                         Q(r.FeeNoOverseas, false), Q(r.FeeNameOverseas), Q(r.OverseasType, false), Q(r.Memo), r.CustomerType,
                         string.IsNullOrWhiteSpace(creditDebitType) ? "NULL" : byte.Parse(creditDebitType).ToString(CultureInfo.InvariantCulture) };
